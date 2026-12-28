@@ -248,6 +248,13 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
             }
           }
 
+          // Incremental stop: a full batch that stored nothing means we reached
+          // history that is already in the DB â€” no need to page further back.
+          if (batchStored === 0 && batch.size > 0) {
+            logger.info({ guildId, channelId: ch.id }, '[backfill] reached already-stored history, stopping channel');
+            break;
+          }
+
           channelFetched += batchStored;
           chanEntry.fetched += batchStored;
           guildEntry.fetched += batchStored;
@@ -273,7 +280,9 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
 
           if (batch.size < perRequest) break;
 
-          await sleep(delayMs);
+          // Jitter: keep the request pattern human-ish and avoid hammering
+          // a bucket right after a 429 backoff.
+          await sleep(delayMs + Math.floor(Math.random() * Math.ceil(delayMs * 0.5)));
         }
 
         chanEntry.done = true;

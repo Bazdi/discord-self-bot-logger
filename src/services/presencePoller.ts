@@ -1,4 +1,4 @@
-import { Client, Constants } from 'discord.js-selfbot-v13';
+import { Client, Constants, type Guild } from 'discord.js-selfbot-v13';
 import { sqlite } from '@/database/index.js';
 import { logger } from '@/utils/logger.js';
 import { config } from '@/config/loader.js';
@@ -21,6 +21,34 @@ function getTopChatters(guildId: string, limit: number): string[] {
     .all(guildId, limit) as string[];
 
   return rows;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Watched users (logging.watchUsers)                                 */
+/* ------------------------------------------------------------------ */
+
+const watchedMemberCache = new Map<string, { ids: string[]; at: number }>();
+const WATCHED_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function getWatchedMembers(guild: Guild): Promise<string[]> {
+  const watchUsers = config.logging.watchUsers ?? [];
+  if (watchUsers.length === 0) return [];
+
+  const cached = watchedMemberCache.get(guild.id);
+  if (cached && Date.now() - cached.at < WATCHED_CACHE_TTL_MS) return cached.ids;
+
+  const ids: string[] = [];
+  for (const userId of watchUsers) {
+    try {
+      const member = await guild.members.fetch(userId);
+      if (member) ids.push(userId);
+    } catch {
+      // not a member of this guild (or not fetchable) -> skip
+    }
+  }
+
+  watchedMemberCache.set(guild.id, { ids, at: Date.now() });
+  return ids;
 }
 
 /* ------------------------------------------------------------------ */
@@ -48,15 +76,21 @@ function buildSubscriptionPayload(guildId: string, userIds: string[]) {
 
 async function subscribeGuild(guildId: string, client: Client) {
   const maxUsers = config.logging.presence.maxSubscriptionUsers;
-  const userIds = getTopChatters(guildId, maxUsers);
+  const guild = client.guilds.cache.get(guildId);
+  const watched = guild ? await getWatchedMembers(guild) : [];
+  const topChatters = getTopChatters(guildId, Math.max(0, maxUsers - watched.length));
+  const userIds = [...new Set([...watched, ...topChatters])];
 
   if (userIds.length === 0) {
-    logger.debug({ guildId }, 'No chatters found for guild, skipping presence subscription');
+    logger.debug({ guildId }, 'No chatters or watched users found for guild, skipping presence subscription');
     return;
   }
 
   client.ws.broadcast(buildSubscriptionPayload(guildId, userIds));
-  logger.debug({ guildId, count: userIds.length }, 'Subscribed to presence updates for top chatters');
+  logger.debug(
+    { guildId, count: userIds.length, watched: watched.length },
+    'Subscribed to presence updates'
+  );
 }
 
 /* ------------------------------------------------------------------ */
