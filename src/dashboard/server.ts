@@ -9,6 +9,7 @@ import { logger } from '@/utils/logger.js';
 import { errorHandler } from '@/dashboard/middleware/errorHandler.js';
 import { initSocketIO } from '@/dashboard/socket/index.js';
 import { config } from '@/config/loader.js';
+import { getStatus } from '@/services/status.js';
 import { apiAuth, readOnlyForViewers } from '@/dashboard/middleware/auth.js';
 import { initAuth } from '@/services/auth.js';
 
@@ -78,6 +79,23 @@ export function startDashboardServer(host: string, port: number): DashboardServe
   });
 
   app.use(express.json({ limit: '1mb' }));
+
+  // Minimal unauthenticated health endpoint for local monitoring / uptime checks.
+  app.get('/healthz', (_req, res) => {
+    const bot = getStatus();
+    const ok = bot.state === 'connected';
+    res.status(ok ? 200 : 503).json({
+      ok,
+      bot: bot.state,
+      mode: config.bot.mode,
+      connectedAt: bot.connectedAt,
+      lastMessageAt: bot.lastMessageAt,
+      lastError: bot.lastError,
+      reconnectCount: bot.reconnectCount,
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: Date.now(),
+    });
+  });
 
   app.use('/api/v1', apiAuth);
   app.use('/api/v1/auth', authRouter);
