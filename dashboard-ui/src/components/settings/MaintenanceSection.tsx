@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Loader2, Settings, Zap } from 'lucide-react';
+import { CheckCircle2, Loader2, RefreshCw, Settings, Zap } from 'lucide-react';
 import apiClient, { getApiErrorMessage } from '../../api/client';
 import { formatFileSize } from '../../lib/attachments';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 
-type MaintenanceAction = 'optimize' | 'checkpoint';
+type MaintenanceAction = 'optimize' | 'checkpoint' | 'retry';
 
 function describeResult(raw: unknown, action: MaintenanceAction): string {
   if (raw && typeof raw === 'object') {
@@ -23,6 +23,9 @@ function describeResult(raw: unknown, action: MaintenanceAction): string {
     if (typeof inner.message === 'string' && inner.message.trim()) {
       return inner.message.trim();
     }
+    if (action === 'retry' && typeof inner.attempted === 'number') {
+      return `Retried ${inner.attempted} attachments: ${inner.stored ?? 0} stored, ${inner.failed ?? 0} failed, ${inner.remaining ?? 0} remaining.`;
+    }
     const before = typeof inner.beforeBytes === 'number' ? inner.beforeBytes : null;
     const after = typeof inner.afterBytes === 'number' ? inner.afterBytes : null;
     const duration = typeof inner.durationMs === 'number' ? inner.durationMs : null;
@@ -33,6 +36,7 @@ function describeResult(raw: unknown, action: MaintenanceAction): string {
       return `${label}${durationLabel} (${formatFileSize(before)} -> ${formatFileSize(after)}).`;
     }
   }
+  if (action === 'retry') return 'Attachment retry completed.';
   return action === 'optimize'
     ? 'Database optimized successfully.'
     : 'WAL checkpoint completed successfully.';
@@ -48,8 +52,14 @@ export function MaintenanceSection() {
     setMessage(null);
     setError(null);
     try {
-      const url = action === 'optimize' ? '/maintenance/optimize' : '/maintenance/checkpoint';
-      const res = await apiClient.post<unknown>(url, undefined, { timeoutMs: 5 * 60 * 1000 });
+      const url =
+        action === 'optimize'
+          ? '/maintenance/optimize'
+          : action === 'checkpoint'
+            ? '/maintenance/checkpoint'
+            : '/maintenance/retry-attachments';
+      const body = action === 'retry' ? { limit: 50 } : undefined;
+      const res = await apiClient.post<unknown>(url, body, { timeoutMs: 5 * 60 * 1000 });
       setMessage(describeResult(res.data, action));
     } catch (err) {
       setError(getApiErrorMessage(err, 'Maintenance action failed'));
@@ -70,7 +80,7 @@ export function MaintenanceSection() {
         </div>
       </CardHeader>
       <CardContent className="space-y-4 pt-0">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <div className="flex flex-col gap-2 rounded-lg border p-3">
             <div>
               <p className="text-sm font-medium">Optimize database</p>
@@ -116,6 +126,30 @@ export function MaintenanceSection() {
                 <CheckCircle2 className="size-3.5" />
               )}
               {busy === 'checkpoint' ? 'Checkpointing...' : 'Checkpoint'}
+            </Button>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border p-3">
+            <div>
+              <p className="text-sm font-medium">Retry missing attachments</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Re-download up to 50 media files that failed previously.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-fit gap-1.5"
+              onClick={() => void runAction('retry')}
+              disabled={busy !== null}
+            >
+              {busy === 'retry' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="size-3.5" />
+              )}
+              {busy === 'retry' ? 'Retrying...' : 'Retry attachments'}
             </Button>
           </div>
         </div>

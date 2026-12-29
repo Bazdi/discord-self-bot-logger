@@ -144,6 +144,8 @@ export const configSchema = z.object({
   /** Database maintenance */
   maintenance: z.object({
     optimizeIntervalHours: z.number().min(1).default(24),
+    /** Automatically run a full VACUUM on the scheduled maintenance run (blocks the event loop while running). */
+    autoVacuum: z.boolean().default(false),
   }).default({}),
 
   /** Database settings */

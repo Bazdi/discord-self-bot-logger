@@ -145,6 +145,65 @@ export function recordAttachmentMetadata(
   }
 }
 
+export interface RetryAttachmentsResult {
+  attempted: number;
+  stored: number;
+  failed: number;
+  remaining: number;
+}
+
+/**
+ * Retry downloads for attachments whose metadata exists but no local file was stored
+ * (e.g. older backfill runs that failed with a CDN error).
+ */
+export async function retryMissingAttachments(limit = 50): Promise<RetryAttachmentsResult> {
+  const capped = Math.max(1, Math.min(Math.floor(Number(limit) || 50), 500));
+  const rows = db.all(sql`
+    SELECT a.id, a.message_id, a.file_name, a.original_url, a.content_type,
+           a.original_size_bytes, a.width, a.height, m.guild_id, m.channel_id
+    FROM attachments a
+    JOIN messages m ON m.id = a.message_id
+    WHERE a.local_path IS NULL
+      AND a.original_url IS NOT NULL
+      AND m.guild_id IS NOT NULL
+    ORDER BY a.created_at DESC
+    LIMIT ${capped}
+  `) as Array<Record<string, any>>;
+
+  let stored = 0;
+  let failed = 0;
+  for (const row of rows) {
+    try {
+      await downloadAttachment(
+        {
+          id: row.id,
+          url: row.original_url,
+          size: row.original_size_bytes ?? 0,
+          contentType: row.content_type ?? null,
+          width: row.width ?? null,
+          height: row.height ?? null,
+          name: row.file_name ?? null,
+        },
+        row.message_id,
+        row.guild_id,
+        row.channel_id
+      );
+    } catch (err) {
+      logger.warn({ attachmentId: row.id, err }, 'Retry attachment download failed');
+    }
+    const after = db.get(sql`SELECT local_path FROM attachments WHERE id = ${row.id}`) as
+      | { local_path: string | null }
+      | undefined;
+    if (after?.local_path) stored++;
+    else failed++;
+  }
+  const remainingRow = db.get(sql`
+    SELECT COUNT(*) AS c FROM attachments
+    WHERE local_path IS NULL AND original_url IS NOT NULL
+  `) as { c: number };
+  return { attempted: rows.length, stored, failed, remaining: remainingRow?.c ?? 0 };
+}
+
 export async function downloadAttachment(
   attachment: Attachment,
   messageId: string,

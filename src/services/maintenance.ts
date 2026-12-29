@@ -15,8 +15,16 @@ export interface MaintenanceResult {
 
 export function runMaintenance(options: { vacuum?: boolean; scheduled?: boolean } = {}): MaintenanceResult {
   const lastVacuum = getMetaNumber('lastVacuumAt');
+  const vacuumDue = !lastVacuum || Date.now() - lastVacuum >= WEEK_MS;
+  // Full VACUUM blocks the Node event loop for 30-60s on large databases.
+  // Scheduled runs only vacuum when explicitly enabled via maintenance.autoVacuum;
+  // manual runs from the dashboard keep the previous weekly-due behavior.
   const shouldVacuum =
-    options.vacuum !== undefined ? options.vacuum : !lastVacuum || Date.now() - lastVacuum >= WEEK_MS;
+    options.vacuum !== undefined
+      ? options.vacuum
+      : options.scheduled
+        ? config.maintenance.autoVacuum && vacuumDue
+        : vacuumDue;
   const result = optimizeDatabase({ vacuum: shouldVacuum });
   setMeta('lastOptimizeAt', String(Date.now()));
   if (shouldVacuum) setMeta('lastVacuumAt', String(Date.now()));
