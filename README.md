@@ -242,6 +242,18 @@ Migrations are located in `src/database/migrations/`.
 
 ---
 
+## Deployment (Forgejo Actions)
+
+The repository contains `.forgejo/workflows/deploy.yml` and `.forgejo/workflows/healthcheck.yml`.
+On `forge.fdhz.de` a self-hosted Forgejo runner (`self-hosted:host`) executes:
+
+- `scripts/deploy-server.sh` on push to `main`: installs deps, runs typecheck/build, deploys `dist/main.js`, migrations and `dashboard-ui/dist` to `/opt/discord-logger`, then restarts `discord-logger.service`.
+- `scripts/monitor.sh` every 5 minutes: checks `GET /healthz` (dashboard + Discord bot connected), stores state in `/var/lib/discord-logger-health.state` and notifies via the Discord webhook in `/etc/prohosting-backup.conf` on status changes.
+
+Manual deploy fallback: `bash scripts/deploy-server.sh` on the server in a checked-out repository.
+
+---
+
 ## Disclaimer
 
 This software is provided for **educational and personal archival purposes only**. Using self-bots is against [Discord's Terms of Service](https://discord.com/terms). The authors assume no liability for any account bans, data loss, or other consequences resulting from the use of this tool.
