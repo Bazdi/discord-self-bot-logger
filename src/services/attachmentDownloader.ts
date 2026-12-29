@@ -158,6 +158,7 @@ export interface RetryAttachmentsResult {
  */
 export async function retryMissingAttachments(limit = 50): Promise<RetryAttachmentsResult> {
   const capped = Math.max(1, Math.min(Math.floor(Number(limit) || 50), 500));
+  const maxBytes = config.logging.attachments.maxSizeMb * 1024 * 1024;
   const rows = db.all(sql`
     SELECT a.id, a.message_id, a.file_name, a.original_url, a.content_type,
            a.original_size_bytes, a.width, a.height, m.guild_id, m.channel_id
@@ -166,6 +167,7 @@ export async function retryMissingAttachments(limit = 50): Promise<RetryAttachme
     WHERE a.local_path IS NULL
       AND a.original_url IS NOT NULL
       AND m.guild_id IS NOT NULL
+      AND (a.original_size_bytes IS NULL OR a.original_size_bytes <= ${maxBytes})
     ORDER BY a.created_at DESC
     LIMIT ${capped}
   `) as Array<Record<string, any>>;
