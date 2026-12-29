@@ -307,6 +307,7 @@ export async function runBackup(trigger: 'manual' | 'scheduled' = 'manual'): Pro
     await ensureRepository();
     fs.mkdirSync(stageDir, { recursive: true });
     const stagedDb = path.join(stageDir, 'logs.db');
+    setProgress({ phase: 'preparing', message: 'Creating database snapshot...' }, true);
     await snapshotDatabase(stagedDb);
     const stagedDbBytes = fs.statSync(stagedDb).size;
 
@@ -314,7 +315,15 @@ export async function runBackup(trigger: 'manual' | 'scheduled' = 'manual'): Pro
     if (cfg.includeAttachments) {
       const attachmentsDir = path.resolve(process.cwd(), config.logging.attachments.path);
       if (fs.existsSync(attachmentsDir)) {
-        fs.cpSync(attachmentsDir, path.join(stageDir, 'attachments'), { recursive: true });
+        const destDir = path.join(stageDir, 'attachments');
+        setProgress({ phase: 'preparing', message: 'Staging attachments...' }, true);
+        try {
+          // Hardlink the immutable attachment files into staging: fast and no extra disk space.
+          await runCommand('cp', ['-al', attachmentsDir, destDir], { timeoutMs: 2 * 60 * 1000 });
+        } catch (err) {
+          logger.warn({ err }, 'Hardlink attachment staging failed, falling back to async recursive copy');
+          await fs.promises.cp(attachmentsDir, destDir, { recursive: true });
+        }
         attachmentsIncluded = true;
       }
     }
