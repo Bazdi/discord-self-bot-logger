@@ -19,11 +19,27 @@ import {
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, type TimestampValue } from '../../utils/datetime';
+import { useSocket } from '../../socket/hooks';
+import { formatFileSize } from '../../lib/attachments';
 
 interface BackupSnapshot {
   id: string;
   shortId: string;
   time: string | null;
+}
+
+interface BackupProgress {
+  phase: string;
+  running: boolean;
+  percentDone: number;
+  filesDone: number;
+  totalFiles: number;
+  bytesDone: number;
+  totalBytes: number;
+  currentFiles: string[];
+  startedAt: number | null;
+  updatedAt: number | null;
+  message: string | null;
 }
 
 interface BackupsInfo {
@@ -34,6 +50,33 @@ interface BackupsInfo {
   snapshotsError: string | null;
   lastBackupError: string | null;
   running: boolean;
+  progress: BackupProgress | null;
+}
+
+function normalizeProgress(raw: unknown): BackupProgress | null {
+  let obj = asRecord(raw);
+  if (!obj) return null;
+  if (obj.data && typeof obj.data === 'object') {
+    obj = asRecord(obj.data) ?? obj;
+  }
+  if (!obj || typeof obj.phase !== 'string') return null;
+  const num = (value: unknown, fallback = 0) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  return {
+    phase: obj.phase,
+    running: Boolean(obj.running),
+    percentDone: num(obj.percentDone),
+    filesDone: num(obj.filesDone),
+    totalFiles: num(obj.totalFiles),
+    bytesDone: num(obj.bytesDone),
+    totalBytes: num(obj.totalBytes),
+    currentFiles: Array.isArray(obj.currentFiles)
+      ? obj.currentFiles.filter((item): item is string => typeof item === 'string')
+      : [],
+    startedAt: typeof obj.startedAt === 'number' ? obj.startedAt : null,
+    updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : null,
+    message: typeof obj.message === 'string' ? obj.message : null,
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -112,11 +155,14 @@ function normalizeBackups(raw: unknown): BackupsInfo {
         ? payload.lastBackupError
         : null,
     running: Boolean(payload.running),
+    progress: normalizeProgress(payload.progress),
   };
 }
 
 export function BackupsSection() {
+  const socket = useSocket();
   const [info, setInfo] = useState<BackupsInfo | null>(null);
+  const [progress, setProgress] = useState<BackupProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'run' | 'restore' | null>(null);
@@ -132,6 +178,7 @@ export function BackupsSection() {
       const res = await apiClient.get<unknown>('/backups', { timeoutMs: 2 * 60 * 1000 });
       const normalized = normalizeBackups(res.data);
       setInfo(normalized);
+      if (normalized.progress) setProgress(normalized.progress);
       setSelectedSnapshotId((prev) =>
         prev && normalized.snapshots.some((snapshot) => snapshot.id === prev)
           ? prev
@@ -148,6 +195,31 @@ export function BackupsSection() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const onProgress = (payload: unknown) => {
+      const next = normalizeProgress(payload);
+      if (next) setProgress(next);
+    };
+    socket.on('backup:progress', onProgress);
+    return () => {
+      socket.off('backup:progress', onProgress);
+    };
+  }, [socket]);
+
+  useEffect(() => {
+    if (!(busy === 'run' || info?.running || progress?.running)) return;
+    const id = setInterval(() => {
+      void apiClient
+        .get<unknown>('/backups/progress', { timeoutMs: 5000 })
+        .then((res) => {
+          const next = normalizeProgress(res.data);
+          if (next) setProgress(next);
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => clearInterval(id);
+  }, [busy, info?.running, progress?.running]);
+
   const snapshots = useMemo(() => info?.snapshots ?? [], [info]);
   const selectedSnapshot = useMemo(
     () => snapshots.find((snapshot) => snapshot.id === selectedSnapshotId) ?? null,
@@ -161,6 +233,11 @@ export function BackupsSection() {
     try {
       await apiClient.post('/backups/run', undefined, { timeoutMs: 35 * 60 * 1000 });
       setActionMessage('Backup completed.');
+      setProgress((prev) =>
+        prev
+          ? { ...prev, phase: 'done', running: false, percentDone: 1, message: 'Backup completed' }
+          : prev
+      );
       await load();
     } catch (err) {
       setActionError(getApiErrorMessage(err, 'Backup failed'));
@@ -256,6 +333,61 @@ export function BackupsSection() {
                 </span>
               </div>
             </div>
+
+            {progress && progress.phase !== 'idle' ? (
+              <div className="space-y-2 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium">
+                    {progress.running
+                      ? progress.message || 'Backup running...'
+                      : progress.phase === 'done'
+                        ? 'Backup completed'
+                        : progress.phase === 'error'
+                          ? progress.message || 'Backup failed'
+                          : progress.message || 'Idle'}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {progress.phase === 'uploading' || progress.phase === 'done'
+                      ? `${Math.round(progress.percentDone * 100)}%`
+                      : ''}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={
+                      progress.phase === 'error'
+                        ? 'h-full rounded-full bg-destructive transition-all duration-300'
+                        : 'h-full rounded-full bg-primary transition-all duration-300'
+                    }
+                    style={{
+                      width: `${Math.max(
+                        progress.phase === 'error' ? 100 : progress.percentDone * 100,
+                        progress.running && progress.phase === 'uploading' && progress.percentDone === 0 ? 3 : 0
+                      )}%`,
+                    }}
+                  />
+                </div>
+                {progress.running && progress.phase === 'uploading' ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    {progress.totalBytes > 0 ? (
+                      <span className="tabular-nums">
+                        {formatFileSize(progress.bytesDone)} / {formatFileSize(progress.totalBytes)}
+                      </span>
+                    ) : null}
+                    {progress.totalFiles > 0 ? (
+                      <span className="tabular-nums">
+                        {progress.filesDone.toLocaleString()} / {progress.totalFiles.toLocaleString()} files
+                      </span>
+                    ) : null}
+                    {progress.currentFiles.length > 0 ? (
+                      <span className="min-w-0 truncate" title={progress.currentFiles.join(', ')}>
+                        {progress.currentFiles.join(', ')}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {loadError ? (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">

@@ -244,6 +244,15 @@ export function emitStatusUpdate(status: unknown): void {
   }
 }
 
+export function emitBackupProgress(progress: unknown): void {
+  try {
+    const io = getIO();
+    io.to(globalRoom()).emit('backup:progress', progress);
+  } catch {
+    // socket server not initialized yet
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /*  Simple broadcaster object used by bot event handlers               */
 /* ------------------------------------------------------------------ */

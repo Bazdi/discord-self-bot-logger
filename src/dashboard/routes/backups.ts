@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  getBackupProgress,
   getBackupState,
   listSnapshots,
   runBackup,
@@ -22,6 +23,7 @@ router.get('/', async (_req, res, next) => {
     res.json({
       data: {
         ...state,
+        progress: getBackupProgress(),
         snapshots,
         snapshotsError,
       },
@@ -29,6 +31,10 @@ router.get('/', async (_req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/progress', (_req, res) => {
+  res.json({ data: getBackupProgress() });
 });
 
 router.post('/run', async (_req, res, next) => {

@@ -8,6 +8,7 @@ import { getSecret } from '@/config/secrets.js';
 import { closeDatabase, getDatabasePath, initDatabase, sqlite } from '@/database/index.js';
 import { getMeta, getMetaNumber, setMeta } from '@/services/meta.js';
 import { notifyTelegram } from '@/services/telegram.js';
+import { emitBackupProgress } from '@/dashboard/socket/broadcaster.js';
 import { logger } from '@/utils/logger.js';
 import { sql } from 'drizzle-orm';
 import { db } from '@/database/index.js';
@@ -28,6 +29,77 @@ interface CommandResult {
 
 let running = false;
 let schedulerTimer: NodeJS.Timeout | undefined;
+
+export interface BackupProgress {
+  phase: 'idle' | 'preparing' | 'uploading' | 'pruning' | 'finalizing' | 'done' | 'error';
+  running: boolean;
+  percentDone: number;
+  filesDone: number;
+  totalFiles: number;
+  bytesDone: number;
+  totalBytes: number;
+  currentFiles: string[];
+  startedAt: number | null;
+  updatedAt: number | null;
+  message: string | null;
+}
+
+let progress: BackupProgress = {
+  phase: 'idle',
+  running: false,
+  percentDone: 0,
+  filesDone: 0,
+  totalFiles: 0,
+  bytesDone: 0,
+  totalBytes: 0,
+  currentFiles: [],
+  startedAt: null,
+  updatedAt: null,
+  message: null,
+};
+let lastProgressBroadcast = 0;
+
+function setProgress(patch: Partial<BackupProgress>, forceBroadcast = false): void {
+  progress = { ...progress, ...patch, updatedAt: Date.now() };
+  const now = Date.now();
+  if (forceBroadcast || now - lastProgressBroadcast >= 400) {
+    lastProgressBroadcast = now;
+    emitBackupProgress(progress);
+  }
+}
+
+export function getBackupProgress(): BackupProgress {
+  return { ...progress, currentFiles: [...progress.currentFiles] };
+}
+
+function parseResticStatusLine(line: string): void {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{')) return;
+  try {
+    const msg = JSON.parse(trimmed) as Record<string, unknown>;
+    if (msg.message_type !== 'status') return;
+    const rawPercent = Number(msg.percent_done ?? 0);
+    const filesDone = Number(msg.files_done ?? 0);
+    const totalFiles = Number(msg.total_files ?? 0);
+    const bytesDone = Number(msg.bytes_done ?? 0);
+    const totalBytes = Number(msg.total_bytes ?? 0);
+    const currentFiles = Array.isArray(msg.current_files)
+      ? msg.current_files.slice(0, 5).map((f) => path.basename(String(f)))
+      : [];
+    setProgress({
+      phase: 'uploading',
+      percentDone: Number.isFinite(rawPercent) ? Math.max(0, Math.min(1, rawPercent)) : 0,
+      filesDone: Number.isFinite(filesDone) ? filesDone : 0,
+      totalFiles: Number.isFinite(totalFiles) ? totalFiles : 0,
+      bytesDone: Number.isFinite(bytesDone) ? bytesDone : 0,
+      totalBytes: Number.isFinite(totalBytes) ? totalBytes : 0,
+      currentFiles,
+      message: 'Uploading encrypted snapshot to Jottacloud',
+    });
+  } catch {
+    // Ignore non-JSON or malformed progress lines.
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -50,7 +122,7 @@ function getResticEnv(): NodeJS.ProcessEnv {
 function runCommand(
   bin: string,
   args: string[],
-  options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}
+  options: { env?: NodeJS.ProcessEnv; timeoutMs?: number; onStdoutLine?: (line: string) => void } = {}
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
@@ -59,6 +131,7 @@ function runCommand(
     });
     let stdout = '';
     let stderr = '';
+    let stdoutLineBuffer = '';
     let settled = false;
     const timeout = setTimeout(() => {
       if (!settled) {
@@ -69,8 +142,22 @@ function runCommand(
     }, options.timeoutMs ?? 30 * 60 * 1000);
 
     child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
+      const text = chunk.toString();
+      stdout += text;
       if (stdout.length > 5 * 1024 * 1024) stdout = stdout.slice(-2 * 1024 * 1024);
+      if (options.onStdoutLine) {
+        stdoutLineBuffer += text;
+        let idx: number;
+        while ((idx = stdoutLineBuffer.indexOf('\n')) >= 0) {
+          const line = stdoutLineBuffer.slice(0, idx).replace(/\r$/, '');
+          stdoutLineBuffer = stdoutLineBuffer.slice(idx + 1);
+          try {
+            options.onStdoutLine(line);
+          } catch {
+            // Progress callbacks must never break the command.
+          }
+        }
+      }
     });
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
@@ -95,10 +182,15 @@ function runCommand(
   });
 }
 
-async function restic(args: string[], timeoutMs?: number): Promise<CommandResult> {
+async function restic(
+  args: string[],
+  timeoutMs?: number,
+  onStdoutLine?: (line: string) => void
+): Promise<CommandResult> {
   return runCommand(config.backup.resticBinary || 'restic', args, {
     env: getResticEnv(),
     timeoutMs,
+    onStdoutLine,
   });
 }
 
@@ -192,6 +284,20 @@ export async function runBackup(trigger: 'manual' | 'scheduled' = 'manual'): Pro
   }
   running = true;
   const started = Date.now();
+  progress = {
+    phase: 'preparing',
+    running: true,
+    percentDone: 0,
+    filesDone: 0,
+    totalFiles: 0,
+    bytesDone: 0,
+    totalBytes: 0,
+    currentFiles: [],
+    startedAt: started,
+    updatedAt: started,
+    message: 'Preparing backup...',
+  };
+  setProgress({}, true);
   const cfg = config.backup;
   const stageRoot = path.join(process.cwd(), 'storage', '.backup-staging');
   const stageDir = path.join(stageRoot, timestampSlug());
@@ -214,9 +320,21 @@ export async function runBackup(trigger: 'manual' | 'scheduled' = 'manual'): Pro
     }
 
     logger.info({ trigger, stageDir, stagedDbBytes, attachmentsIncluded }, 'Starting restic backup');
+    setProgress({ phase: 'uploading', message: 'Starting encrypted upload to Jottacloud...' }, true);
     await restic(
-      ['backup', '--tag', 'discord-logger', '--host', os.hostname(), stageDir],
-      6 * 60 * 60 * 1000
+      ['backup', '--json', '--tag', 'discord-logger', '--host', os.hostname(), stageDir],
+      6 * 60 * 60 * 1000,
+      parseResticStatusLine
+    );
+
+    setProgress(
+      {
+        phase: 'pruning',
+        percentDone: 1,
+        currentFiles: [],
+        message: 'Applying retention policy...',
+      },
+      true
     );
 
     // Retention policy (optional prune).
@@ -228,23 +346,44 @@ export async function runBackup(trigger: 'manual' | 'scheduled' = 'manual'): Pro
       await restic(['forget', '--tag', 'discord-logger', ...keepArgs, '--prune'], 2 * 60 * 60 * 1000);
     }
 
+    setProgress({ phase: 'finalizing', message: 'Finalizing backup...' }, true);
     const snapshots = await listSnapshots();
     const newest = snapshots[0]?.id ?? null;
     setMeta('lastBackupAt', String(Date.now()));
     if (newest) setMeta('lastBackupSnapshot', newest);
     setMeta('lastBackupError', '');
     const durationMs = Date.now() - started;
+    setProgress(
+      {
+        phase: 'done',
+        running: false,
+        percentDone: 1,
+        currentFiles: [],
+        message: 'Backup completed',
+      },
+      true
+    );
     logger.info({ trigger, snapshotId: newest, durationMs }, 'Backup completed');
     return { snapshotId: newest, stagedDbBytes, attachmentsIncluded, durationMs };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     setMeta('lastBackupError', message);
+    setProgress(
+      {
+        phase: 'error',
+        running: false,
+        currentFiles: [],
+        message: `Backup failed: ${message}`,
+      },
+      true
+    );
     logger.error({ trigger, err }, 'Backup failed');
     await notifyTelegram(`🚨 Backup fehlgeschlagen: ${message}`);
     keepStage = true;
     throw err;
   } finally {
     running = false;
+    progress.running = false;
     if (!keepStage) {
       try {
         fs.rmSync(stageDir, { recursive: true, force: true });
