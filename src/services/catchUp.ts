@@ -26,6 +26,16 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function canFetchMessages(ch: any): boolean {
+  return typeof ch.messages?.fetch === 'function' || typeof ch.messages?._fetchMany === 'function';
+}
+
+async function fetchChannelMessages(ch: any, options: Record<string, unknown>): Promise<any> {
+  if (typeof ch.messages?.fetch === 'function') return ch.messages.fetch(options);
+  if (typeof ch.messages?._fetchMany === 'function') return ch.messages._fetchMany(options);
+  throw new Error('Channel does not support fetching messages');
+}
+
 export interface CatchUpResult {
   channelsScanned: number;
   messagesRecovered: number;
@@ -61,7 +71,7 @@ export async function runCatchUp(client: any): Promise<CatchUpResult> {
 
     for (const [, channel] of channels) {
       const ch = channel as any;
-      if (typeof ch.messages?.fetch !== 'function') continue;
+      if (!canFetchMessages(ch)) continue;
       if (!TEXT_CHANNEL_TYPES.has(resolveChannelType(ch.type))) continue;
 
       const lastRow = db.get(
@@ -79,7 +89,7 @@ export async function runCatchUp(client: any): Promise<CatchUpResult> {
           const pageLimit = Math.min(100, cfg.perChannelLimit - collected);
           const opts: Record<string, unknown> = { limit: pageLimit };
           if (before) opts.before = before;
-          const batch = await ch.messages.fetch(opts);
+          const batch = await fetchChannelMessages(ch, opts);
           if (!batch || batch.size === 0) break;
           let oldestTs = Infinity;
           for (const [, msg] of batch) {

@@ -22,8 +22,18 @@ function resolveChannelType(type: unknown): number {
 // 0=GUILD_TEXT, 5=GUILD_NEWS, 10=GUILD_NEWS_THREAD, 11=GUILD_PUBLIC_THREAD, 15=GUILD_FORUM
 const BACKFILLABLE_TYPES = new Set([0, 5, 10, 11, 15]);
 
+function canFetchMessages(ch: any): boolean {
+  return typeof ch.messages?.fetch === 'function' || typeof ch.messages?._fetchMany === 'function';
+}
+
+async function fetchChannelMessages(ch: any, options: Record<string, unknown>): Promise<any> {
+  if (typeof ch.messages?.fetch === 'function') return ch.messages.fetch(options);
+  if (typeof ch.messages?._fetchMany === 'function') return ch.messages._fetchMany(options);
+  throw new Error('Channel does not support fetching messages');
+}
+
 function isBackfillable(ch: any): boolean {
-  if (typeof ch.messages?.fetch !== 'function') return false;
+  if (!canFetchMessages(ch)) return false;
   return BACKFILLABLE_TYPES.has(resolveChannelType(ch.type));
 }
 
@@ -162,7 +172,33 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
       } catch (err) {
         logger.warn({ guildId, err }, '[backfill] Failed to fetch guild channels');
       }
+      const allChannels = [...guild.channels.cache.values()] as any[];
+      const typeCounts: Record<string, number> = {};
+      let withMessages = 0;
+      for (const ch of allChannels) {
+        const key = String(ch?.type);
+        typeCounts[key] = (typeCounts[key] ?? 0) + 1;
+        if (canFetchMessages(ch)) withMessages++;
+      }
       const textChannels = guild.channels.cache.filter((ch: any) => isBackfillable(ch));
+      if (textChannels.size === 0) {
+        logger.info(
+          {
+            guildId,
+            cacheSize: allChannels.length,
+            withMessages,
+            typeCounts,
+            samples: allChannels.slice(0, 8).map((ch) => ({
+              id: ch?.id,
+              name: ch?.name,
+              type: ch?.type,
+              hasMessages: canFetchMessages(ch),
+              constructor: ch?.constructor?.name,
+            })),
+          },
+          '[backfill] No backfillable text channels found in guild cache',
+        );
+      }
 
       logger.info(
         { guildId, guildName: guild.name, channelCount: textChannels.size },
@@ -204,7 +240,7 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
           try {
             const opts: Record<string, unknown> = { limit: perRequest };
             if (before) opts.before = before;
-            batch = await ch.messages.fetch(opts);
+            batch = await fetchChannelMessages(ch, opts);
           } catch (err: any) {
             if (err?.httpStatus === 403 || err?.code === 50013) {
               logger.warn({ guildId, channelId: ch.id, channelName: ch.name }, '[backfill] No permission, skipping');
