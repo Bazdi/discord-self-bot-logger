@@ -1,4 +1,4 @@
-import { Client, Message, PartialMessage, Collection } from 'discord.js-selfbot-v13';
+import { Client, Message, PartialMessage, Collection } from 'djs-selfbot-v13';
 import { db } from '@/database/index.js';
 import { messages, messageDeletes } from '@/database/schema.js';
 import { eq } from 'drizzle-orm';

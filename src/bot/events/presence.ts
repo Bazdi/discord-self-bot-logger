@@ -1,4 +1,4 @@
-import { Client, Presence } from 'discord.js-selfbot-v13';
+import { Client, Presence } from 'djs-selfbot-v13';
 import { db } from '@/database/index.js';
 import { presenceUpdates, latestPresences } from '@/database/schema.js';
 import { eq, and } from 'drizzle-orm';
@@ -55,7 +55,7 @@ export function recordPresenceChange(
 }
 
 /**
- * Handle discord.js-selfbot-v13 `presenceUpdate` events.
+ * Handle djs-selfbot-v13 `presenceUpdate` events.
  * Discord pushes these after we subscribe to specific members
  * via GUILD_SUBSCRIPTIONS_BULK.
  */

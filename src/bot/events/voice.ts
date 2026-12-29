@@ -1,4 +1,4 @@
-import { Client, VoiceState } from 'discord.js-selfbot-v13';
+import { Client, VoiceState } from 'djs-selfbot-v13';
 import { db } from '@/database/index.js';
 import { voiceEvents } from '@/database/schema.js';
 import { logger } from '@/utils/logger.js';

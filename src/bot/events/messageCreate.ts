@@ -1,4 +1,4 @@
-import { Client, Message } from 'discord.js-selfbot-v13';
+import { Client, Message } from 'djs-selfbot-v13';
 import { messages } from '@/database/schema.js';
 import { db } from '@/database/index.js';
 import { logger } from '@/utils/logger.js';

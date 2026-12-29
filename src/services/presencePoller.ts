@@ -1,4 +1,4 @@
-import { Client, Constants, type Guild } from 'discord.js-selfbot-v13';
+import { Client, Constants, type Guild } from 'djs-selfbot-v13';
 import { sqlite } from '@/database/index.js';
 import { logger } from '@/utils/logger.js';
 import { config } from '@/config/loader.js';

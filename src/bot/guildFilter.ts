@@ -1,4 +1,4 @@
-import { Client } from 'discord.js-selfbot-v13';
+import { Client } from 'djs-selfbot-v13';
 import { config } from '@/config/loader.js';
 import { logger } from '@/utils/logger.js';
 

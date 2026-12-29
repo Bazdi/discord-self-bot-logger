@@ -1,4 +1,4 @@
-import type { Client as SelfbotClient } from 'discord.js-selfbot-v13';
+import type { Client as SelfbotClient } from 'djs-selfbot-v13';
 import { config } from '@/config/loader.js';
 import { getSecret } from '@/config/secrets.js';
 import { logger } from '@/utils/logger.js';

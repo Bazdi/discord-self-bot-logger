@@ -91,6 +91,9 @@ export const configSchema = z.object({
   /** Bot transport / reconnect behaviour */
   bot: z.object({
     mode: z.enum(['selfbot', 'official', 'both']).default('selfbot'),
+    device: z.enum(['chrome', 'firefox', 'safari', 'opera', 'desktop', 'android', 'ios', 'ps5', 'xbox', 'vr']).default('chrome'),
+    secureBuild: z.boolean().default(true),
+    restartOnNewBuild: z.boolean().default(true),
     reconnect: reconnectSchema,
   }).default({}),
 

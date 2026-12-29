@@ -1,4 +1,4 @@
-import { Client } from 'discord.js-selfbot-v13';
+import { Client } from 'djs-selfbot-v13';
 import { config } from '@/config/loader.js';
 import { logger } from '@/utils/logger.js';
 import { registerEvents } from './events/index.js';
@@ -12,6 +12,9 @@ import { enrichGuild } from '@/services/enricher.js';
 export function createSelfbotClient(): Client {
   const c = new Client({
     intents: [],
+    device: config.bot.device,
+    secure: config.bot.secureBuild,
+    restart: config.bot.restartOnNewBuild,
   } as ConstructorParameters<typeof Client>[0]);
 
   c.once('ready', () => {

@@ -1,4 +1,4 @@
-import { Client, Channel, Role, Guild, ThreadChannel } from 'discord.js-selfbot-v13';
+import { Client, Channel, Role, Guild, ThreadChannel } from 'djs-selfbot-v13';
 import { db } from '@/database/index.js';
 import { guildAudit, channels, guilds, roles } from '@/database/schema.js';
 import { eq } from 'drizzle-orm';
