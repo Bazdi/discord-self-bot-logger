@@ -10,11 +10,12 @@ import { enrichGuild } from '@/services/enricher.js';
  * always clean.
  */
 export function createSelfbotClient(): Client {
+  const botCfg = config?.bot;
   const c = new Client({
     intents: [],
-    device: config.bot.device,
-    secure: config.bot.secureBuild,
-    restart: config.bot.restartOnNewBuild,
+    device: botCfg?.device ?? 'chrome',
+    secure: botCfg?.secureBuild ?? true,
+    restart: botCfg?.restartOnNewBuild ?? true,
   } as ConstructorParameters<typeof Client>[0]);
 
   c.once('ready', () => {
