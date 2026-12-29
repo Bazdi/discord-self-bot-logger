@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import type { Readable } from 'node:stream';
@@ -71,6 +72,40 @@ async function httpGetStream(
   return { data: response as Readable };
 }
 
+async function hashFile(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve());
+    stream.on('error', reject);
+  });
+  return hash.digest('hex');
+}
+
+function safeExtension(attachment: Attachment, contentType: string | null | undefined): string {
+  const fromName = attachment.name ? path.extname(attachment.name).replace(/^\./, '') : '';
+  if (fromName && /^[a-zA-Z0-9]{1,8}$/.test(fromName)) return fromName.toLowerCase();
+  const map: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3',
+    'audio/ogg': 'ogg',
+    'audio/wav': 'wav',
+    'audio/webm': 'weba',
+    'application/pdf': 'pdf',
+  };
+  if (contentType && map[contentType]) return map[contentType];
+  const sub = contentType?.split('/')[1];
+  if (sub && /^[a-zA-Z0-9]{1,8}$/.test(sub)) return sub;
+  return 'bin';
+}
+
 export interface Attachment {
   id: string;
   url: string;
@@ -82,25 +117,33 @@ export interface Attachment {
   name?: string | null;
 }
 
-interface AttachmentConfig {
-  enabled: boolean;
-  maxSizeMb: number;
-  path: string;
-  compression: {
-    enabled: boolean;
-    quality: number;
-    maxWidth: number;
-    maxHeight: number;
-    format: 'webp' | 'jpeg' | 'png';
-    stripMetadata: boolean;
-  };
-}
-
-function getAttachmentConfig(): AttachmentConfig {
-  return config.logging.attachments;
-}
-
 export const queue = new PQueue({ concurrency: 3 });
+
+/** Always persists attachment metadata, even if the binary is not downloaded. */
+export function recordAttachmentMetadata(
+  attachment: Attachment,
+  messageId: string
+): void {
+  try {
+    db.run(sql`
+      INSERT INTO attachments (id, message_id, file_name, original_url, original_size_bytes, content_type, local_path, compressed_size_bytes, width, height, created_at)
+      VALUES (
+        ${attachment.id}, ${messageId}, ${attachment.name ?? null}, ${attachment.url},
+        ${attachment.size ?? null}, ${attachment.contentType ?? null}, NULL, NULL,
+        ${attachment.width ?? null}, ${attachment.height ?? null}, ${Math.floor(Date.now() / 1000)}
+      )
+      ON CONFLICT(id) DO UPDATE SET
+        original_url = excluded.original_url,
+        file_name = excluded.file_name,
+        original_size_bytes = excluded.original_size_bytes,
+        content_type = excluded.content_type,
+        width = COALESCE(excluded.width, attachments.width),
+        height = COALESCE(excluded.height, attachments.height)
+    `);
+  } catch (err) {
+    logger.warn({ attachmentId: attachment.id, err }, 'Failed to record attachment metadata');
+  }
+}
 
 export async function downloadAttachment(
   attachment: Attachment,
@@ -108,31 +151,32 @@ export async function downloadAttachment(
   guildId: string,
   channelId: string
 ): Promise<void> {
-  await queue.add(() => _downloadAttachment(attachment, messageId, guildId, channelId));
+  recordAttachmentMetadata(attachment, messageId);
+  const cfg = config.logging.attachments;
+  if (!cfg.enabled) return;
+
+  const isImage = typeof attachment.contentType === 'string' && attachment.contentType.startsWith('image/');
+  if (!isImage && !cfg.downloadMedia) {
+    logger.debug({ attachmentId: attachment.id, contentType: attachment.contentType }, 'Skipping non-image attachment');
+    return;
+  }
+
+  await queue.add(() => _downloadAttachment(attachment, messageId, guildId, channelId, isImage));
 }
 
 async function _downloadAttachment(
   attachment: Attachment,
   messageId: string,
   guildId: string,
-  channelId: string
+  channelId: string,
+  isImage: boolean
 ): Promise<void> {
-  const cfg = getAttachmentConfig();
-  if (!cfg.enabled) {
-    return;
-  }
-
-  if (!attachment.contentType || !attachment.contentType.startsWith('image/')) {
-    logger.debug({ attachmentId: attachment.id, contentType: attachment.contentType }, 'Skipping non-image attachment');
-    return;
-  }
-
   const maxRetries = 2;
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      await attemptDownload(attachment, messageId, guildId, channelId, cfg);
+      await attemptDownload(attachment, messageId, guildId, channelId, isImage);
       return;
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
@@ -147,32 +191,7 @@ async function _downloadAttachment(
     { attachmentId: attachment.id, error: lastError?.message },
     'Attachment download failed after all retries'
   );
-
-  // Record failure so original URL is preserved for reference
-  try {
-    db.run(sql`
-      INSERT INTO attachments (id, message_id, file_name, original_url, original_size_bytes, content_type, local_path, compressed_size_bytes, width, height, created_at)
-      VALUES (
-        ${attachment.id},
-        ${messageId},
-        ${attachment.name ?? null},
-        ${attachment.url},
-        ${attachment.size},
-        ${attachment.contentType},
-        NULL,
-        NULL,
-        ${attachment.width ?? null},
-        ${attachment.height ?? null},
-        ${Math.floor(Date.now() / 1000)}
-      )
-      ON CONFLICT(id) DO UPDATE SET
-        original_url = excluded.original_url,
-        original_size_bytes = excluded.original_size_bytes,
-        content_type = excluded.content_type
-    `);
-  } catch (dbErr) {
-    logger.error({ attachmentId: attachment.id, error: dbErr }, 'Failed to insert failed-attachment record');
-  }
+  // Metadata row already exists so the original URL is preserved as a fallback.
 }
 
 async function attemptDownload(
@@ -180,23 +199,24 @@ async function attemptDownload(
   messageId: string,
   guildId: string,
   channelId: string,
-  cfg: AttachmentConfig
+  isImage: boolean
 ): Promise<void> {
+  const cfg = config.logging.attachments;
   const url = attachment.proxyURL || attachment.url;
-
-  // b. HEAD request to check content-length
-  const headResp = await httpHead(url, { timeout: 15000, maxRedirects: 5 });
-  const contentLength = headResp.headers['content-length'];
   const maxBytes = cfg.maxSizeMb * 1024 * 1024;
-  if (contentLength && parseInt(String(contentLength), 10) > maxBytes) {
-    logger.warn(
-      { attachmentId: attachment.id, contentLength, maxBytes },
-      'Attachment exceeds max size, skipping'
-    );
-    return;
+
+  // HEAD may be unsupported by the CDN; treat failures as unknown size.
+  try {
+    const headResp = await httpHead(url, { timeout: 15000, maxRedirects: 5 });
+    const contentLength = headResp.headers['content-length'];
+    if (contentLength && parseInt(String(contentLength), 10) > maxBytes) {
+      logger.warn({ attachmentId: attachment.id, contentLength, maxBytes }, 'Attachment exceeds max size, skipping');
+      return;
+    }
+  } catch {
+    // continue and rely on streaming size guard
   }
 
-  // c. Stream download to temp path
   const tmpDir = path.join(process.cwd(), 'storage', '.tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const tempPath = path.join(tmpDir, `${attachment.id}.tmp`);
@@ -204,82 +224,117 @@ async function attemptDownload(
   const response = await httpGetStream(url, {
     timeout: 60000,
     maxRedirects: 5,
-    headers: { Accept: attachment.contentType ?? 'image/*' },
+    headers: { Accept: attachment.contentType ?? '*/*' },
+  });
+
+  let received = 0;
+  response.data.on('data', (chunk: Buffer) => {
+    received += chunk.length;
+    if (received > maxBytes) {
+      response.data.destroy(new Error('Attachment exceeds max size during download'));
+    }
   });
 
   await pipeline(response.data, createWriteStream(tempPath));
 
-  // d. Compress with sharp
-  const comp = cfg.compression;
-  let transformer = sharp(tempPath, { failOnError: false }).resize({
-    width: comp.maxWidth,
-    height: comp.maxHeight,
-    fit: 'inside',
-    withoutEnlargement: true,
-  });
-
-  if (comp.format === 'jpeg') {
-    transformer = transformer.jpeg({ quality: comp.quality, force: true });
-  } else if (comp.format === 'webp') {
-    transformer = transformer.webp({ quality: comp.quality, force: true });
-  } else if (comp.format === 'png') {
-    transformer = transformer.png({ force: true });
-  }
-
-  if (!comp.stripMetadata) {
-    transformer = transformer.withMetadata();
-  }
-
-  // e. Save to storage/attachments/:guildId/:channelId/:messageId/:attachmentId.:ext
-  const ext = comp.format === 'jpeg' ? 'jpg' : comp.format;
   const outDir = path.join(process.cwd(), cfg.path, guildId, channelId, messageId);
   fs.mkdirSync(outDir, { recursive: true });
-  const finalPath = path.join(outDir, `${attachment.id}.${ext}`);
 
-  await transformer.toFile(finalPath);
+  let finalPath: string;
+  let width: number | null = attachment.width ?? null;
+  let height: number | null = attachment.height ?? null;
+  let finalSize = 0;
 
-  const stats = fs.statSync(finalPath);
-  const compressedSize = stats.size;
-
-  let meta: sharp.Metadata | undefined;
-  try {
-    meta = await sharp(finalPath).metadata();
-  } catch {
-    // ignore metadata read failure
+  if (isImage) {
+    const comp = cfg.compression;
+    const ext = comp.format === 'jpeg' ? 'jpg' : comp.format;
+    finalPath = path.join(outDir, `${attachment.id}.${ext}`);
+    let transformed = false;
+    if (comp.enabled) {
+      try {
+        let transformer = sharp(tempPath, { failOnError: false }).resize({
+          width: comp.maxWidth,
+          height: comp.maxHeight,
+          fit: 'inside',
+          withoutEnlargement: true,
+        });
+        if (comp.format === 'jpeg') transformer = transformer.jpeg({ quality: comp.quality, force: true });
+        else if (comp.format === 'webp') transformer = transformer.webp({ quality: comp.quality, force: true });
+        else transformer = transformer.png({ force: true });
+        if (!comp.stripMetadata) transformer = transformer.withMetadata();
+        await transformer.toFile(finalPath);
+        transformed = true;
+      } catch (err) {
+        logger.warn({ attachmentId: attachment.id, err }, 'Image compression failed, storing original');
+      }
+    }
+    if (!transformed) {
+      finalPath = path.join(outDir, `${attachment.id}.${safeExtension(attachment, attachment.contentType)}`);
+      fs.copyFileSync(tempPath, finalPath);
+    }
+    try {
+      const meta = await sharp(finalPath).metadata();
+      width = meta.width ?? width;
+      height = meta.height ?? height;
+    } catch {
+      // ignore metadata read failure
+    }
+    try { fs.unlinkSync(tempPath); } catch { /* ignore */ }
+  } else {
+    const ext = safeExtension(attachment, attachment.contentType);
+    finalPath = path.join(outDir, `${attachment.id}.${ext}`);
+    try {
+      fs.renameSync(tempPath, finalPath);
+    } catch {
+      fs.copyFileSync(tempPath, finalPath);
+      try { fs.unlinkSync(tempPath); } catch { /* ignore */ }
+    }
   }
 
+  finalSize = fs.statSync(finalPath).size;
+  const sha256 = await hashFile(finalPath);
+
+  // Content-addressed deduplication: reuse an existing stored file with the same checksum.
+  let storedPath = finalPath;
+  let storedSize = finalSize;
   try {
-    fs.unlinkSync(tempPath);
+    const existing = db.get(sql`
+      SELECT local_path, compressed_size_bytes FROM attachments
+      WHERE sha256 = ${sha256} AND local_path IS NOT NULL AND id != ${attachment.id}
+      LIMIT 1
+    `) as { local_path: string; compressed_size_bytes: number | null } | undefined;
+    if (existing?.local_path && existing.local_path !== finalPath && fs.existsSync(existing.local_path)) {
+      storedPath = existing.local_path;
+      storedSize = existing.compressed_size_bytes ?? finalSize;
+      try { fs.unlinkSync(finalPath); } catch { /* ignore */ }
+      logger.debug({ attachmentId: attachment.id, sha256, existingPath: storedPath }, 'Deduplicated attachment by sha256');
+    }
   } catch {
-    // ignore temp cleanup failure
+    // dedup lookup is best-effort
   }
 
-  // f. Insert into attachments table with metadata
   db.run(sql`
-    INSERT INTO attachments (id, message_id, file_name, original_url, original_size_bytes, content_type, local_path, compressed_size_bytes, width, height, created_at)
+    INSERT INTO attachments (id, message_id, file_name, original_url, original_size_bytes, content_type, local_path, compressed_size_bytes, width, height, sha256, created_at)
     VALUES (
-      ${attachment.id},
-      ${messageId},
-      ${attachment.name ?? null},
-      ${attachment.url},
-      ${attachment.size},
-      ${attachment.contentType},
-      ${finalPath},
-      ${compressedSize},
-      ${meta?.width ?? attachment.width ?? null},
-      ${meta?.height ?? attachment.height ?? null},
-      ${Math.floor(Date.now() / 1000)}
+      ${attachment.id}, ${messageId}, ${attachment.name ?? null}, ${attachment.url},
+      ${attachment.size ?? null}, ${attachment.contentType ?? null}, ${storedPath},
+      ${storedSize}, ${width}, ${height}, ${sha256}, ${Math.floor(Date.now() / 1000)}
     )
     ON CONFLICT(id) DO UPDATE SET
+      message_id = excluded.message_id,
+      file_name = excluded.file_name,
       original_url = excluded.original_url,
+      original_size_bytes = excluded.original_size_bytes,
+      content_type = excluded.content_type,
       local_path = excluded.local_path,
       compressed_size_bytes = excluded.compressed_size_bytes,
       width = excluded.width,
-      height = excluded.height
+      height = excluded.height,
+      sha256 = excluded.sha256
   `);
 
   logger.info(
-    { attachmentId: attachment.id, messageId, finalPath, compressedSize },
-    'Attachment downloaded and compressed'
+    { attachmentId: attachment.id, messageId, finalPath: storedPath, compressedSize: storedSize, sha256 },
+    'Attachment stored'
   );
 }

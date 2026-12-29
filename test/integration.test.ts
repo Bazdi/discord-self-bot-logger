@@ -401,10 +401,16 @@ logging:
       assert.strictEqual(configBody.logging.retentionDays, 30);
     });
 
-    it('should reject invalid retention days', async () => {
-      const res = await apiFetch('/config/logging/retention', {
+    it('should allow zero retention days and reject negative values', async () => {
+      const okRes = await apiFetch('/config/logging/retention', {
         method: 'POST',
         body: JSON.stringify({ days: 0 }),
+      });
+      assert.strictEqual(okRes.status, 200);
+
+      const res = await apiFetch('/config/logging/retention', {
+        method: 'POST',
+        body: JSON.stringify({ days: -5 }),
       });
       assert.strictEqual(res.status, 400);
     });

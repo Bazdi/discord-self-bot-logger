@@ -3,7 +3,8 @@ import { db } from '@/database/index.js';
 import { messages } from '@/database/schema.js';
 import { logger } from '@/utils/logger.js';
 import { config } from '@/config/loader.js';
-import { enrichUser, enrichChannel, enrichGuild } from '@/services/enricher.js';
+import { enrichUser, enrichChannel, enrichGuild, syncMemberRoles } from '@/services/enricher.js';
+import { downloadAttachment, recordAttachmentMetadata } from '@/services/attachmentDownloader.js';
 
 const CHANNEL_TYPE_NUM: Record<string, number> = {
   GUILD_TEXT: 0, DM: 1, GUILD_VOICE: 2, GROUP_DM: 3, GUILD_CATEGORY: 4,
@@ -226,6 +227,7 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
               }
             }
 
+            let inserted = false;
             try {
               const result = db.insert(messages).values({
                 id: msg.id,
@@ -242,9 +244,42 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
                 componentsJson: msg.components?.length > 0 ? JSON.stringify(msg.components) : null,
                 flags: msg.flags?.bitfield ?? 0,
               }).onConflictDoNothing().run();
-              if (result.changes > 0) batchStored++;
+              if (result.changes > 0) {
+                inserted = true;
+                batchStored++;
+              }
             } catch (err) {
               logger.error({ err, msgId: msg.id }, '[backfill] Insert failed');
+            }
+
+            // Persist role colours and attachments only for newly stored messages
+            // (existing messages are already handled and may reuse deduplicated files).
+            if (inserted) {
+              const rolesSource = msg.member?.roles;
+              if (rolesSource) {
+                syncMemberRoles(guildId, msg.author?.id ?? 'unknown', rolesSource.cache ?? rolesSource);
+              }
+              if (msg.attachments && msg.attachments.size > 0) {
+                for (const attachment of msg.attachments.values()) {
+                  const payloadAttachment = {
+                    id: attachment.id,
+                    url: attachment.url,
+                    proxyURL: attachment.proxyURL,
+                    size: attachment.size,
+                    contentType: attachment.contentType,
+                    width: attachment.width,
+                    height: attachment.height,
+                    name: attachment.name,
+                  };
+                  if (config.logging.events.attachments) {
+                    downloadAttachment(payloadAttachment, msg.id, guildId, ch.id).catch(() => {
+                      // logged by downloader
+                    });
+                  } else {
+                    recordAttachmentMetadata(payloadAttachment, msg.id);
+                  }
+                }
+              }
             }
           }
 

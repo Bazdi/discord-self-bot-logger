@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as schema from './schema.js';
 import { config, initConfig } from '@/config/loader.js';
@@ -56,7 +57,66 @@ export function initDatabase(): DrizzleDb {
 
 export function closeDatabase(): void {
   if (!initialized) return;
+  try {
+    sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // ignore checkpoint errors on shutdown
+  }
   sqlite.close();
   initialized = false;
   logger.info('Database connection closed');
+}
+
+export function isDatabaseInitialized(): boolean {
+  return initialized;
+}
+
+export function getDatabasePath(): string {
+  return config.database.path;
+}
+
+/** Run SQLite optimize + WAL checkpoint; returns sizes and timings. */
+export function optimizeDatabase(options: { vacuum?: boolean } = {}): {
+  beforeBytes: number;
+  afterBytes: number;
+  durationMs: number;
+  vacuumed: boolean;
+} {
+  if (!initialized) throw new Error('Database is not initialized');
+  const dbPath = path.resolve(config.database.path);
+  const sizeOf = (file: string) => {
+    try {
+      return fs.statSync(file).size;
+    } catch {
+      return 0;
+    }
+  };
+  const totalSize = () => sizeOf(dbPath) + sizeOf(`${dbPath}-wal`) + sizeOf(`${dbPath}-shm`);
+  const beforeBytes = totalSize();
+  const started = Date.now();
+  sqlite.pragma('optimize');
+  try {
+    sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // busy readers can delay checkpointing
+  }
+  if (options.vacuum) {
+    try {
+      sqlite.exec('VACUUM');
+    } catch (err) {
+      logger.warn({ err }, 'VACUUM failed during optimize');
+    }
+  }
+  try {
+    sqlite.pragma('wal_checkpoint(PASSIVE)');
+  } catch {
+    // ignore
+  }
+  const afterBytes = totalSize();
+  return {
+    beforeBytes,
+    afterBytes,
+    durationMs: Date.now() - started,
+    vacuumed: options.vacuum !== false,
+  };
 }

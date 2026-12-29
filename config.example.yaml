@@ -1,5 +1,6 @@
-# Discord user token (required)
-token: YOUR_DISCORD_USER_TOKEN
+# Discord user token (legacy location — prefer storage/secrets.json or
+# DISCORD_LOGGER_TOKEN / DISCORD_LOGGER_BOT_TOKEN for credentials).
+# token: YOUR_DISCORD_USER_TOKEN
 
 # Pino log level: trace | debug | info | warn | error | fatal
 logLevel: info
@@ -30,14 +31,27 @@ logging:
     intervalSeconds: 60
     maxSubscriptionUsers: 300
 
-  # Retention in days
+  # Retention in days (0 disables automatic purging)
   retentionDays: 365
 
-  # Attachment download & compression (image/* only)
+  # History backfill — mass-fetch past messages
+  backfill:
+    perRequest: 100
+    delayMs: 1500
+
+  # Fetch messages missed while disconnected
+  catchUp:
+    enabled: true
+    perChannelLimit: 100
+    maxAgeHours: 72
+
+  # Attachment download & preview
   attachments:
     enabled: true
     maxSizeMb: 25
     path: ./storage/attachments
+    # Also store non-image files (video, audio, documents)
+    downloadMedia: true
     compression:
       enabled: true
       quality: 80
@@ -46,12 +60,61 @@ logging:
       format: webp
       stripMetadata: true
 
+# Discord transport: selfbot | official | both
+# official requires a Discord bot token (discordBotToken in secrets.json) and
+# the server/bot must be invited to the monitored guilds.
+bot:
+  mode: selfbot
+  reconnect:
+    enabled: true
+    initialDelayMs: 2000
+    maxDelayMs: 300000
+    multiplier: 1.8
+    jitter: 0.2
+
 dashboard:
   host: 127.0.0.1
   port: 3333
-  # Optional: require this token for all dashboard API + WebSocket access.
-  # Strongly recommended if you change host away from 127.0.0.1.
+  # Legacy shared bearer token for API + WebSocket access.
   # authToken: change-me
+  auth:
+    enabled: false
+    username: admin
+    # Optional Apache htpasswd file (supports $apr1$ hashes).
+    # passwordFile: .htpasswd
+    sessionTtlHours: 24
+    cookieSecure: false
+    require2fa: false
+  tls:
+    enabled: false
+    # certFile: ./storage/tls/fullchain.pem
+    # keyFile: ./storage/tls/privkey.pem
+
+notifications:
+  telegram:
+    enabled: false
+    # chatId can also be set via telegramChatId in storage/secrets.json.
+    # chatId: "123456789"
+    minIntervalSeconds: 60
+
+# Encrypted restic backups to Jottacloud via rclone:
+#   repository: "rclone:jotta:prohosting-discord-logger"
+# Credentials (resticPassword, optional rcloneConfig path) belong in
+# storage/secrets.json or the environment.
+backup:
+  enabled: false
+  repository: rclone:jotta:prohosting-discord-logger
+  intervalHours: 24
+  keepDaily: 7
+  keepWeekly: 4
+  keepMonthly: 6
+  includeAttachments: true
+  # rcloneConfig: /root/.config/rclone/rclone.conf
+  resticBinary: restic
+  rcloneBinary: rclone
+
+maintenance:
+  optimizeIntervalHours: 24
 
 database:
   path: ./storage/logs.db

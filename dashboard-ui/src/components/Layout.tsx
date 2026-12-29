@@ -1,4 +1,7 @@
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Loader2, LogOut } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -7,9 +10,12 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
+import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { AppSidebar } from './AppSidebar';
+import { BotStatusIndicator } from './BotStatusIndicator';
+import { ThemeToggle } from './ThemeToggle';
 import { TopSearchBar } from './TopSearchBar';
 
 function getSidebarDefaultOpen(): boolean {
@@ -28,13 +34,13 @@ export function Layout() {
   return (
     <SidebarProvider defaultOpen={getSidebarDefaultOpen()}>
       <AppSidebar />
-      <SidebarInset>
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-          <div className="flex flex-1 items-center gap-2 px-4">
-            <SidebarTrigger className="-ml-1" />
-            <Separator orientation="vertical" className="mr-2 h-4" />
-            <Breadcrumb>
-              <BreadcrumbList>
+      <SidebarInset className="min-w-0">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-4">
+            <SidebarTrigger className="-ml-1 shrink-0" />
+            <Separator orientation="vertical" className="mr-1 hidden h-4 sm:block" />
+            <Breadcrumb className="min-w-0">
+              <BreadcrumbList className="flex-nowrap">
                 {page.parent ? (
                   <>
                     <BreadcrumbItem className="hidden md:block">
@@ -45,22 +51,68 @@ export function Layout() {
                     <BreadcrumbSeparator className="hidden md:block" />
                   </>
                 ) : null}
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{page.title}</BreadcrumbPage>
+                <BreadcrumbItem className="min-w-0">
+                  <BreadcrumbPage className="truncate">{page.title}</BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>
           </div>
-          <div className="flex items-center gap-2 px-4">
+          <div className="flex shrink-0 items-center gap-1.5 px-2 sm:gap-2 sm:px-4">
+            <BotStatusIndicator />
             <TopSearchBar />
+            <HeaderAuthControls />
+            <ThemeToggle />
           </div>
         </header>
 
-        <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Outlet />
         </div>
       </SidebarInset>
     </SidebarProvider>
+  );
+}
+
+function HeaderAuthControls() {
+  const { status, logout } = useAuth();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+
+  if (!status.authEnabled || !status.authenticated) return null;
+  const username = status.user?.username;
+
+  const handleLogout = async () => {
+    setBusy(true);
+    try {
+      await logout();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setBusy(false);
+      navigate('/login', { replace: true });
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {username ? (
+        <span className="hidden max-w-[8rem] truncate text-xs text-muted-foreground lg:inline">
+          @{username}
+        </span>
+      ) : null}
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        className="size-9 shrink-0"
+        onClick={handleLogout}
+        disabled={busy}
+        title="Sign out"
+        aria-label="Sign out"
+      >
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
+      </Button>
+    </div>
   );
 }
 
@@ -134,7 +186,7 @@ function getPageMeta(pathname: string): {
     return {
       title: 'Message Detail',
       description: 'Inspect metadata, edits, and related author information.',
-       parent: { label: 'Results', to: '/search' },
+      parent: { label: 'Results', to: '/search' },
     };
   }
 

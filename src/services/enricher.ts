@@ -1,5 +1,6 @@
 import { db } from '@/database/index.js';
-import { users, channels, guilds } from '@/database/schema.js';
+import { users, channels, guilds, roles, memberRoles } from '@/database/schema.js';
+import { and, eq } from 'drizzle-orm';
 import { logger } from '@/utils/logger.js';
 
 export interface DiscordUser {
@@ -63,6 +64,8 @@ const USER_TTL = 10 * 60 * 1000;
 const userCache = new SimpleLRU<number>(1000);
 const channelCache = new SimpleLRU<boolean>(1000);
 const guildCache = new SimpleLRU<'placeholder' | 'full'>(1000);
+const roleSyncCache = new Map<string, number>();
+const ROLE_SYNC_TTL = 10 * 60 * 1000;
 
 export function enrichUser(user: DiscordUser): void {
   const lastSeen = userCache.get(user.id);
@@ -150,6 +153,71 @@ export function enrichGuild(guild: DiscordGuild): void {
     guildCache.set(guild.id, 'full');
   } catch (err) {
     logger.error({ guildId: guild.id, err }, 'Failed to enrich guild');
+  }
+}
+
+export interface DiscordRoleLike {
+  id: string;
+  name?: string;
+  color?: number;
+  position?: number;
+}
+
+/**
+ * Persist a guild member's role IDs and the role definitions (name/color/position)
+ * so the dashboard can render Discord-like role colours on messages.
+ */
+export function syncMemberRoles(
+  guildId: string,
+  userId: string,
+  roleCollection: Iterable<DiscordRoleLike> | Map<string, DiscordRoleLike> | undefined | null
+): void {
+  if (!guildId || !userId || !roleCollection) return;
+  const rolesArray = Array.isArray(roleCollection)
+    ? roleCollection
+    : [...(roleCollection as Iterable<DiscordRoleLike>)];
+  const key = `${guildId}:${userId}`;
+  const last = roleSyncCache.get(key);
+  if (last && Date.now() - last < ROLE_SYNC_TTL) return;
+  try {
+    db.transaction((tx) => {
+      const now = new Date();
+      for (const role of rolesArray) {
+        if (!role?.id) continue;
+        tx.insert(roles)
+          .values({
+            id: role.id,
+            guildId,
+            name: role.name ?? role.id,
+            color: typeof role.color === 'number' ? role.color : null,
+            position: typeof role.position === 'number' ? role.position : null,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: roles.id,
+            set: {
+              name: role.name ?? role.id,
+              color: typeof role.color === 'number' ? role.color : null,
+              position: typeof role.position === 'number' ? role.position : null,
+              updatedAt: now,
+            },
+          })
+          .run();
+      }
+      tx.delete(memberRoles)
+        .where(and(eq(memberRoles.guildId, guildId), eq(memberRoles.userId, userId)))
+        .run();
+      for (const role of rolesArray) {
+        if (!role?.id) continue;
+        tx.insert(memberRoles)
+          .values({ guildId, userId, roleId: role.id, updatedAt: now })
+          .onConflictDoNothing()
+          .run();
+      }
+    });
+    roleSyncCache.set(key, Date.now());
+  } catch (err) {
+    logger.warn({ guildId, userId, err }, 'Failed to sync member roles');
   }
 }
 

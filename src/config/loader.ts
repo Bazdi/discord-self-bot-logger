@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { configSchema, type Config } from './schema.js';
+import { getSecret } from './secrets.js';
 import { logger } from '@/utils/logger.js';
 
 const CONFIG_PATH = path.resolve(process.cwd(), 'config.yaml');
@@ -42,6 +43,31 @@ export function loadConfig(): Config {
     database: { ...fileDatabase },
   };
 
+  // Credentials belong in storage/secrets.json or the environment. Fall back to
+  // config.yaml for backwards compatibility and warn so operators migrate.
+  const fileToken = typeof fileConfig.token === 'string' && fileConfig.token.length > 0 ? fileConfig.token : undefined;
+  const secretToken = getSecret('discordToken');
+  if (!fileToken && secretToken) {
+    merged.token = secretToken;
+  } else if (fileToken && getSecret('discordToken') && fileToken !== getSecret('discordToken')) {
+    logger.warn('Both config.yaml token and secrets.json discordToken are set; using config.yaml token');
+  } else if (fileToken && !getSecret('discordToken')) {
+    logger.warn('Discord token is stored in config.yaml; move it to storage/secrets.json or DISCORD_LOGGER_TOKEN');
+  }
+  if (!merged.token) delete merged.token;
+
+  // Support a minimal auth section from older deployments: dashboard.auth.{enabled,username,passwordFile}
+  const legacyDashboard = (fileDashboard as Record<string, unknown>).auth;
+  if (legacyDashboard && typeof legacyDashboard === 'object') {
+    const ld = legacyDashboard as Record<string, unknown>;
+    merged.dashboard = {
+      ...fileDashboard,
+      auth: {
+        ...(ld as Record<string, unknown>),
+      },
+    };
+  }
+
   // Migrate legacy logging.events.presence to logging.presence.enabled
   const fileEvents = fileLogging.events as Record<string, unknown> | undefined;
   if (fileEvents && 'presence' in fileEvents) {
@@ -62,11 +88,8 @@ export function loadConfig(): Config {
     throw new Error(`Invalid config: ${result.error.message}`);
   }
 
-  // Ensure token is present after merge
   if (!result.data.token) {
-    throw new Error(
-      'Discord token is required. Set token in config.yaml'
-    );
+    logger.warn('No Discord token configured. Dashboard will start, but the bot will stay disconnected.');
   }
 
   return result.data;

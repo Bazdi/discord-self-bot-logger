@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
   LayoutDashboard,
+  Loader2,
+  LogOut,
   MonitorCog,
+  Moon,
+  Search,
   Server,
   Settings as SettingsIcon,
+  Sun,
   Users,
   Zap,
 } from 'lucide-react';
 import apiClient from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { useTheme } from '@/lib/theme';
 
 import {
   Sidebar,
@@ -24,6 +31,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { useSocketContext } from '../socket/context';
 
@@ -34,6 +42,7 @@ const monitorNav = [
 ];
 
 const exploreNav = [
+  { to: '/search', icon: Search, label: 'Search' },
   { to: '/guilds', icon: Server, label: 'Servers' },
   { to: '/users', icon: Users, label: 'Users' },
   { to: '/setup', icon: MonitorCog, label: 'Setup' },
@@ -43,19 +52,53 @@ const systemNav = [{ to: '/settings', icon: SettingsIcon, label: 'Settings' }];
 
 export function AppSidebar() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { status } = useSocketContext();
+  const { setOpenMobile, isMobile } = useSidebar();
+  const { status: authStatus, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const guildId = getGuildId(location.pathname);
   const [guildName, setGuildName] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
-    if (!guildId) { setGuildName(null); return; }
+    if (!guildId) {
+      setGuildName(null);
+      return;
+    }
+    let cancelled = false;
     apiClient
       .get<{ name: string }>(`/guilds/${guildId}`)
-      .then((res) => setGuildName(res.data.name))
-      .catch(() => setGuildName(null));
+      .then((res) => {
+        if (!cancelled) setGuildName(res.data?.name ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setGuildName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [guildId]);
 
+  useEffect(() => {
+    if (isMobile) setOpenMobile(false);
+  }, [location.pathname, isMobile, setOpenMobile]);
+
   const isConnected = status === 'connected';
+  const user = authStatus.user;
+  const showLogout = authStatus.authEnabled && authStatus.authenticated;
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoggingOut(false);
+      navigate('/login', { replace: true });
+    }
+  };
 
   return (
     <Sidebar variant="inset" collapsible="icon">
@@ -168,8 +211,35 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
-              size="lg"
+              size="sm"
+              tooltip={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             >
+              {theme === 'dark' ? <Sun /> : <Moon />}
+              <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+
+          {showLogout ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                size="sm"
+                tooltip="Sign out"
+                onClick={() => void handleLogout()}
+                disabled={loggingOut}
+                aria-label="Sign out"
+              >
+                {loggingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
+                <span className="truncate">
+                  Sign out{user?.username ? ` (${user.username})` : ''}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+
+          <SidebarMenuItem>
+            <SidebarMenuButton size="lg" tooltip="Realtime capture">
               <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-accent text-sidebar-accent-foreground">
                 <Zap className="size-4" />
               </div>
@@ -177,7 +247,9 @@ export function AppSidebar() {
                 <span className="truncate font-medium">Realtime capture</span>
                 <span
                   className={`truncate text-xs ${
-                    isConnected ? 'text-emerald-500' : 'text-muted-foreground'
+                    isConnected
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-muted-foreground'
                   }`}
                 >
                   {isConnected ? 'Connected' : statusLabel(status)}
@@ -208,9 +280,9 @@ function getGuildId(pathname: string) {
 function statusLabel(status: string) {
   switch (status) {
     case 'connecting':
-      return 'Connecting…';
+      return 'Connecting...';
     case 'reconnecting':
-      return 'Reconnecting…';
+      return 'Reconnecting...';
     default:
       return 'Disconnected';
   }

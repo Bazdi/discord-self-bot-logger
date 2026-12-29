@@ -1,116 +1,192 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Edit3, Reply, Paperclip, Sticker } from 'lucide-react';
+import { Edit3, Paperclip, Reply, Sticker } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
-import { formatDateAndTime, type TimestampValue } from '../utils/datetime';
-
-interface MessageAuthor {
-  id: string;
-  username: string | null;
-  discriminator?: string | null;
-  avatarUrl?: string | null;
-}
+import { cn, normalizeHexColor } from '@/lib/utils';
+import {
+  formatDateAndTime,
+  formatTime,
+  parseTimestamp,
+} from '../utils/datetime';
+import { AttachmentPreview } from './AttachmentPreview';
+import type { Message, MessageAttachment } from '../types/message';
 
 interface MessageCardProps {
-  message: {
-    id: string;
-    guildId?: string | null;
-    channelId: string;
-    authorId: string;
-    content?: string | null;
-    createdAt: TimestampValue;
-    editedAt?: TimestampValue;
-    deletedAt?: TimestampValue;
-    replyToId?: string | null;
-    stickerLinks?: string | null;
-    embedsJson?: string | null;
-    author?: MessageAuthor | null;
-  };
+  message: Message;
   compact?: boolean;
   isLive?: boolean;
+  grouped?: boolean;
+  detailLink?: boolean;
+  className?: string;
 }
 
-export function MessageCard({ message, compact, isLive }: MessageCardProps) {
+function parseStickerLinks(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseEmbeds(value: string | null | undefined): unknown[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getAttachments(message: Message): MessageAttachment[] {
+  if (Array.isArray(message.attachments)) return message.attachments;
+  return [];
+}
+
+export function MessageCard({
+  message,
+  compact = false,
+  isLive = false,
+  grouped = false,
+  detailLink = true,
+  className,
+}: MessageCardProps) {
+  const createdDate = parseTimestamp(message.createdAt);
   const timestampLabel = formatDateAndTime(message.createdAt);
   const edited = !!message.editedAt;
   const deleted = !!message.deletedAt;
+  const roleColor = normalizeHexColor(message.author?.roleColor);
+  const authorName = message.author?.username ?? message.authorId;
+  const attachments = getAttachments(message);
 
-  const stickerLinks: string[] = (() => {
-    try {
-      if (message.stickerLinks) return JSON.parse(message.stickerLinks) as string[];
-    } catch {
-      // ignore
-    }
-    return [];
-  })();
+  const stickerLinks = useMemo(() => parseStickerLinks(message.stickerLinks), [message.stickerLinks]);
+  const embeds = useMemo(() => parseEmbeds(message.embedsJson), [message.embedsJson]);
 
-  const embeds: unknown[] = (() => {
-    try {
-      if (message.embedsJson) return JSON.parse(message.embedsJson) as unknown[];
-    } catch {
-      // ignore
-    }
-    return [];
-  })();
+  const hasContent = typeof message.content === 'string' && message.content.length > 0;
+  const showEmptyPlaceholder = !hasContent && attachments.length === 0 && stickerLinks.length === 0;
+
+  const badges = (
+    <>
+      {edited && (
+        <Badge variant="secondary" className="gap-1 rounded-md px-1.5 py-0 text-[10px]">
+          <Edit3 className="size-3" />
+          edited
+        </Badge>
+      )}
+      {deleted && (
+        <Badge variant="destructive" className="rounded-md px-1.5 py-0 text-[10px]">
+          deleted
+        </Badge>
+      )}
+      {message.replyToId && (
+        <Badge variant="outline" className="gap-1 rounded-md px-1.5 py-0 text-[10px]">
+          <Reply className="size-3" />
+          reply
+        </Badge>
+      )}
+    </>
+  );
+
+  const avatar = (
+    <Link to={`/users/${message.authorId}`} className="shrink-0" aria-label={`View ${authorName}`}>
+      <Avatar className={compact ? 'size-8' : 'size-10'}>
+        <AvatarImage src={message.author?.avatarUrl ?? undefined} alt={authorName} />
+        <AvatarFallback
+          className="bg-primary/10 text-sm font-semibold text-primary"
+          style={
+            roleColor
+              ? { backgroundColor: `${roleColor}22`, color: roleColor }
+              : undefined
+          }
+        >
+          {authorName.charAt(0).toUpperCase()}
+        </AvatarFallback>
+      </Avatar>
+    </Link>
+  );
 
   return (
     <div
+      data-message-id={message.id}
       className={cn(
-        'group rounded-xl border bg-card/70 transition-colors hover:bg-accent/20',
+        'group relative min-w-0 transition-colors',
+        grouped ? 'rounded-lg hover:bg-accent/25' : 'rounded-xl border bg-card/70 hover:bg-accent/20',
         isLive && 'animate-slide-up border-primary/30 bg-primary/5',
         deleted && 'opacity-60',
+        compact && !grouped && 'rounded-lg',
+        className
       )}
     >
-      <div className={cn('flex gap-3', compact ? 'p-3' : 'p-4')}>
-        <Link to={`/users/${message.authorId}`} className="shrink-0">
-          <Avatar className={compact ? 'size-8' : 'size-10'}>
-            <AvatarImage src={message.author?.avatarUrl ?? undefined} alt={message.author?.username ?? undefined} />
-            <AvatarFallback className="bg-primary/10 text-primary">
-              {(message.author?.username ?? '?').charAt(0).toUpperCase()}
-            </AvatarFallback>
-          </Avatar>
-        </Link>
+      {grouped && createdDate ? (
+        <span
+          className="pointer-events-none absolute left-2 top-1 hidden text-[10px] leading-5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 sm:block"
+          title={timestampLabel}
+        >
+          {formatTime(message.createdAt)}
+        </span>
+      ) : null}
 
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Link
-              to={`/users/${message.authorId}`}
-              className="text-sm font-semibold text-foreground hover:underline"
+      <div
+        className={cn(
+          'flex min-w-0 gap-3',
+          compact ? 'px-3 py-2' : grouped ? 'px-3 py-1 sm:px-4' : 'px-3 py-3 sm:px-4 sm:py-3.5'
+        )}
+      >
+        {grouped ? (
+          <div className="hidden w-10 shrink-0 sm:block" aria-hidden="true" />
+        ) : (
+          avatar
+        )}
+
+        <div className="min-w-0 flex-1">
+          {!grouped ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                to={`/users/${message.authorId}`}
+                className="max-w-full truncate text-sm font-semibold text-foreground hover:underline"
+                style={roleColor ? { color: roleColor } : undefined}
+              >
+                {authorName}
+              </Link>
+              <span
+                className="text-[11px] text-muted-foreground"
+                title={timestampLabel}
+              >
+                {compact ? timestampLabel : formatTime(message.createdAt)}
+              </span>
+              {badges}
+            </div>
+          ) : null}
+
+          {hasContent ? (
+            <div
+              className={cn(
+                'whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground',
+                !grouped && 'mt-0.5'
+              )}
             >
-              {message.author?.username ?? message.authorId}
-            </Link>
-            <span className="text-[10px] text-muted-foreground">
-              {timestampLabel}
-            </span>
-            {edited && (
-              <Badge variant="secondary" className="gap-1 rounded-md px-1.5 py-0 text-[10px]">
-                <Edit3 className="size-3" />
-                edited
-              </Badge>
-            )}
-            {deleted && (
-              <Badge variant="destructive" className="rounded-md px-1.5 py-0 text-[10px]">
-                deleted
-              </Badge>
-            )}
-            {message.replyToId && (
-              <Badge variant="outline" className="gap-1 rounded-md px-1.5 py-0 text-[10px]">
-                <Reply className="size-3" />
-                reply
-              </Badge>
-            )}
-          </div>
+              {message.content}
+            </div>
+          ) : null}
 
-          <div className="mt-1 whitespace-pre-wrap break-words text-sm text-foreground">
-            {message.content ?? <span className="italic text-muted-foreground">No content</span>}
-          </div>
+          {showEmptyPlaceholder ? (
+            <div className={cn('text-sm italic text-muted-foreground', !grouped && 'mt-0.5')}>
+              No content
+            </div>
+          ) : null}
+
+          {attachments.length > 0 ? (
+            <AttachmentPreview attachments={attachments} variant="message" />
+          ) : null}
 
           {stickerLinks.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
-              {stickerLinks.map((link, i) => (
+              {stickerLinks.map((link, index) => (
                 <a
-                  key={i}
+                  key={`${link}-${index}`}
                   href={link.match(/\(([^)]+)\)/)?.[1] ?? '#'}
                   target="_blank"
                   rel="noreferrer"
@@ -130,18 +206,35 @@ export function MessageCard({ message, compact, isLive }: MessageCardProps) {
             </div>
           )}
 
-          {!compact && (
-            <div className="mt-2 flex items-center gap-3">
+          {grouped && (edited || deleted || message.replyToId) ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">{badges}</div>
+          ) : null}
+
+          {detailLink ? (
+            <div
+              className={cn(
+                'mt-1 flex items-center gap-3',
+                grouped &&
+                  'opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+              )}
+            >
               <Link
                 to={`/messages/${message.id}`}
                 className="text-[10px] text-muted-foreground transition-colors hover:text-primary"
               >
                 View detail
               </Link>
+              {message.channelName ? (
+                <span className="truncate text-[10px] text-muted-foreground">
+                  #{message.channelName}
+                </span>
+              ) : null}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </div>
   );
 }
+
+export default MessageCard;

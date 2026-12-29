@@ -29,6 +29,13 @@
       "when": 1750464000000,
       "tag": "0004_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "4",
+      "when": 1767000000000,
+      "tag": "0005_enhancements",
+      "breakpoints": true
     }
   ]
 }

@@ -1,12 +1,16 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { Server as HttpServer } from 'node:http';
+import type { Server as HttpsServer } from 'node:https';
+import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from '@/utils/logger.js';
 import { errorHandler } from '@/dashboard/middleware/errorHandler.js';
 import { initSocketIO } from '@/dashboard/socket/index.js';
 import { config } from '@/config/loader.js';
-import { apiAuth } from '@/dashboard/middleware/auth.js';
+import { apiAuth, readOnlyForViewers } from '@/dashboard/middleware/auth.js';
+import { initAuth } from '@/services/auth.js';
 
 import healthRouter from '@/dashboard/routes/health.js';
 import configRouter from '@/dashboard/routes/config.js';
@@ -20,25 +24,66 @@ import guildsRouter from '@/dashboard/routes/guilds.js';
 import attachmentsRouter from '@/dashboard/routes/attachments.js';
 import purgeRouter from '@/dashboard/routes/purge.js';
 import backfillRouter from '@/dashboard/routes/backfill.js';
+import authRouter from '@/dashboard/routes/auth.js';
+import statusRouter from '@/dashboard/routes/status.js';
+import backupsRouter from '@/dashboard/routes/backups.js';
+import maintenanceRouter from '@/dashboard/routes/maintenance.js';
 
-export function startDashboardServer(host: string, port: number): HttpServer {
+export type DashboardServer = HttpServer | HttpsServer;
+
+export function startDashboardServer(host: string, port: number): DashboardServer {
+  initAuth();
   const app = express();
-  const server = createServer(app);
+  let server: DashboardServer;
+
+  if (config.dashboard.tls.enabled) {
+    const certFile = config.dashboard.tls.certFile;
+    const keyFile = config.dashboard.tls.keyFile;
+    if (!certFile || !keyFile) {
+      throw new Error('dashboard.tls is enabled but certFile/keyFile are not configured');
+    }
+    server = createHttpsServer(
+      {
+        cert: fs.readFileSync(path.resolve(process.cwd(), certFile)),
+        key: fs.readFileSync(path.resolve(process.cwd(), keyFile)),
+      },
+      app
+    );
+  } else {
+    server = createServer(app);
+  }
 
   const isLoopback = host === '127.0.0.1' || host === '::1' || host === 'localhost';
-  if (!isLoopback && !config.dashboard.authToken) {
+  if (!isLoopback && !config.dashboard.authToken && !config.dashboard.auth.enabled) {
     logger.warn(
-      `Dashboard bound to non-loopback host "${host}" without dashboard.authToken set — ` +
+      `Dashboard bound to non-loopback host "${host}" without auth configured — ` +
         'the API and all logged Discord data are exposed to your network. ' +
-        'Set dashboard.authToken or bind to 127.0.0.1.'
+        'Enable dashboard.auth or dashboard.authToken, or bind to 127.0.0.1.'
     );
   }
 
-  initSocketIO(server);
+  initSocketIO(server as HttpServer);
+
+  // Baseline security headers.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-XSS-Protection', '0');
+    if (config.dashboard.tls.enabled || _req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
 
   app.use(express.json({ limit: '1mb' }));
+
   app.use('/api/v1', apiAuth);
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1', readOnlyForViewers);
   app.use('/api/v1/health', healthRouter);
+  app.use('/api/v1/status', statusRouter);
   app.use('/api/v1/config', configRouter);
   app.use('/api/v1/messages', messagesRouter);
   app.use('/api/v1/search', searchRouter);
@@ -50,6 +95,12 @@ export function startDashboardServer(host: string, port: number): HttpServer {
   app.use('/api/v1/attachments', attachmentsRouter);
   app.use('/api/v1/purge', purgeRouter);
   app.use('/api/v1/backfill', backfillRouter);
+  app.use('/api/v1/backups', backupsRouter);
+  app.use('/api/v1/maintenance', maintenanceRouter);
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
 
   const staticPath = path.resolve(process.cwd(), 'dashboard-ui', 'dist');
   app.use(express.static(staticPath));
@@ -60,9 +111,8 @@ export function startDashboardServer(host: string, port: number): HttpServer {
   app.use(errorHandler);
 
   server.listen(port, host, () => {
-    logger.info(
-      `Dashboard server running at http://${host}:${port}`
-    );
+    const scheme = config.dashboard.tls.enabled ? 'https' : 'http';
+    logger.info(`Dashboard server running at ${scheme}://${host}:${port}`);
   });
 
   return server;

@@ -22,6 +22,7 @@ interface MessagePayload {
     id: string;
     username: string;
     avatarUrl?: string | null;
+    roleColor?: string | null;
   } | null;
 }
 
@@ -231,6 +232,15 @@ export function emitGuildAudit(event: GuildAuditPayload): void {
     io.to(globalRoom()).emit('guild:audit', event);
   } catch (err) {
     logger.error(err, 'emitGuildAudit failed');
+  }
+}
+
+export function emitStatusUpdate(status: unknown): void {
+  try {
+    const io = getIO();
+    io.to(globalRoom()).emit('status:update', status);
+  } catch {
+    // socket server not initialized yet
   }
 }
 

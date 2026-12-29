@@ -10,6 +10,7 @@ export interface LiveMessage {
   id: string;
   guildId?: string | null;
   channelId: string;
+  channelName?: string | null;
   authorId: string;
   content?: string | null;
   createdAt: TimestampValue;
@@ -21,30 +22,53 @@ export interface LiveMessage {
   embedsJson?: string | null;
   componentsJson?: string | null;
   flags?: number;
+  attachments?: unknown;
   author?: {
     id: string;
-    username: string;
+    username: string | null;
     discriminator?: string | null;
     avatarUrl?: string | null;
+    roleColor?: string | null;
   } | null;
+}
+
+export interface LiveMessagePatch {
+  content?: string;
+  editedAt?: number;
+  deletedAt?: number;
 }
 
 export function useChannelSocket(channelId: string | undefined) {
   const { socket } = useSocketContext();
   const [liveMessages, setLiveMessages] = useState<LiveMessage[]>([]);
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
+  const [patches, setPatches] = useState<Record<string, LiveMessagePatch>>({});
   const bufferRef = useRef<LiveMessage[]>([]);
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flush = useCallback(() => {
     if (bufferRef.current.length > 0) {
-      setLiveMessages((prev) => [...bufferRef.current, ...prev].slice(0, 200));
+      const batch = bufferRef.current;
       bufferRef.current = [];
+      setLiveMessages((prev) => {
+        const seen = new Set(batch.map((m) => m.id));
+        return [...batch, ...prev.filter((m) => !seen.has(m.id))].slice(0, 200);
+      });
     }
   }, []);
 
   useEffect(() => {
     if (!channelId) return;
+
+    // Reset channel-scoped state when switching channels.
+    bufferRef.current = [];
+    if (flushTimer.current) {
+      clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
+    setLiveMessages([]);
+    setTypingUsers(new Set());
+    setPatches({});
 
     socket.emit('subscribe:channel', { channelId });
 
@@ -52,8 +76,8 @@ export function useChannelSocket(channelId: string | undefined) {
       bufferRef.current.push(msg);
       if (!flushTimer.current) {
         flushTimer.current = setTimeout(() => {
-          flush();
           flushTimer.current = null;
+          flush();
         }, 250);
       }
     };
@@ -66,12 +90,27 @@ export function useChannelSocket(channelId: string | undefined) {
             : m
         )
       );
+      setPatches((prev) => ({
+        ...prev,
+        [payload.messageId]: {
+          ...(prev[payload.messageId] ?? {}),
+          content: payload.newContent,
+          editedAt: payload.editedAt,
+        },
+      }));
     };
 
     const onDelete = (payload: { messageId: string; deletedAt: number }) => {
       setLiveMessages((prev) =>
         prev.map((m) => (m.id === payload.messageId ? { ...m, deletedAt: payload.deletedAt } : m))
       );
+      setPatches((prev) => ({
+        ...prev,
+        [payload.messageId]: {
+          ...(prev[payload.messageId] ?? {}),
+          deletedAt: payload.deletedAt,
+        },
+      }));
     };
 
     const onTyping = (payload: { channelId: string; userId: string }) => {
@@ -103,12 +142,13 @@ export function useChannelSocket(channelId: string | undefined) {
       socket.off('typing:start', onTyping);
       if (flushTimer.current) {
         clearTimeout(flushTimer.current);
-        flush();
+        flushTimer.current = null;
       }
+      bufferRef.current = [];
     };
   }, [channelId, socket, flush]);
 
-  return { liveMessages, typingUsers };
+  return { liveMessages, typingUsers, patches };
 }
 
 export interface ActivityEvent {

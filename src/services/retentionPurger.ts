@@ -47,14 +47,15 @@ export async function runPurge(retentionDaysOverride?: number): Promise<PurgeSum
   logger.info({ cutoff: new Date(cutoff * 1000).toISOString(), retentionDays }, 'Running retention purge');
 
   try {
-    // Collect attachment files that will become orphaned
+    // Collect attachment files that will become orphaned. Deduplicated attachments can
+    // share one local_path across several rows, so only delete files with no remaining refs.
     const attachmentRows = db.all(sql`
-      SELECT local_path FROM attachments
+      SELECT DISTINCT local_path FROM attachments
       WHERE message_id IN (SELECT id FROM messages WHERE created_at < ${cutoff})
         AND local_path IS NOT NULL
     `) as { local_path: string }[];
 
-    const filesToDelete = attachmentRows.map((r) => r.local_path).filter(Boolean);
+    const candidateFiles = attachmentRows.map((r) => r.local_path).filter(Boolean);
 
     // Delete associated rows using subqueries so we don't bind massive ID lists
     const editsResult = db.run(sql`
@@ -73,9 +74,11 @@ export async function runPurge(retentionDaysOverride?: number): Promise<PurgeSum
       DELETE FROM messages WHERE created_at < ${cutoff}
     `);
 
-    // Remove attachment files from disk
+    // Remove attachment files from disk, skipping files still referenced by retained rows.
     let filesRemoved = 0;
-    for (const filePath of filesToDelete) {
+    for (const filePath of candidateFiles) {
+      const stillReferenced = db.get(sql`SELECT 1 AS ok FROM attachments WHERE local_path = ${filePath} LIMIT 1`);
+      if (stillReferenced) continue;
       try {
         await fsp.unlink(filePath);
         filesRemoved++;

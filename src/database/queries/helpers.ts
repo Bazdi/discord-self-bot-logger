@@ -9,6 +9,7 @@ import {
   ne,
   gt,
   lt,
+  desc,
   type SQL,
 } from 'drizzle-orm';
 import { db } from '../index.js';
@@ -109,7 +110,12 @@ export function buildMessageConditions(filters: MessageFilters) {
 /*  Author hydration                                                   */
 /* ------------------------------------------------------------------ */
 
-export function attachAuthors<T extends { authorId: string }>(
+function toHexColor(color: number | null | undefined): string | null {
+  if (!color || color <= 0) return null;
+  return `#${color.toString(16).padStart(6, '0')}`;
+}
+
+export function attachAuthors<T extends { authorId: string; guildId?: string | null }>(
   messages: T[]
 ): (T & MessageWithAuthor)[] {
   if (messages.length === 0) return [];
@@ -131,11 +137,121 @@ export function attachAuthors<T extends { authorId: string }>(
     .where(inArray(schema.users.id, authorIds))
     .all();
 
+  // Resolve highest positioned coloured role per (guild, user) for chat-like name colors.
+  const roleColorMap = new Map<string, { color: number; rank: number }>();
+  try {
+    const roleRows = db
+      .select({
+        guildId: schema.memberRoles.guildId,
+        userId: schema.memberRoles.userId,
+        color: schema.roles.color,
+        position: schema.roles.position,
+      })
+      .from(schema.memberRoles)
+      .innerJoin(schema.roles, eq(schema.memberRoles.roleId, schema.roles.id))
+      .where(inArray(schema.memberRoles.userId, authorIds))
+      .all();
+    for (const row of roleRows) {
+      if (!row.color || row.color <= 0) continue;
+      const key = `${row.guildId}:${row.userId}`;
+      const rank = row.position ?? 0;
+      const existing = roleColorMap.get(key);
+      if (!existing || rank >= existing.rank) {
+        roleColorMap.set(key, { color: row.color, rank });
+      }
+    }
+  } catch {
+    // role tables may not exist yet on very old databases
+  }
+
   const userMap = new Map(users.map((u) => [u.id, u]));
-  return messages.map((m) => ({
-    ...m,
-    author: userMap.get(m.authorId) ?? null,
-  })) as (T & MessageWithAuthor)[];
+  return messages.map((m) => {
+    const user = userMap.get(m.authorId) ?? null;
+    const roleEntry = m.guildId ? roleColorMap.get(`${m.guildId}:${m.authorId}`) : undefined;
+    return {
+      ...m,
+      author: user
+        ? {
+            ...user,
+            roleColor: toHexColor(roleEntry?.color),
+          }
+        : null,
+    };
+  }) as (T & MessageWithAuthor)[];
+}
+
+/** Resolve the highest positioned coloured role hex for a guild member. */
+export function getMemberRoleColor(guildId: string | null | undefined, userId: string | null | undefined): string | null {
+  if (!guildId || !userId) return null;
+  try {
+    const row = db
+      .select({ color: schema.roles.color })
+      .from(schema.memberRoles)
+      .innerJoin(schema.roles, eq(schema.memberRoles.roleId, schema.roles.id))
+      .where(
+        and(
+          eq(schema.memberRoles.guildId, guildId),
+          eq(schema.memberRoles.userId, userId),
+          gt(schema.roles.color, 0)
+        )
+      )
+      .orderBy(desc(schema.roles.position))
+      .limit(1)
+      .get();
+    return toHexColor(row?.color);
+  } catch {
+    return null;
+  }
+}
+
+export interface AttachmentSummary {
+  id: string;
+  fileName: string | null;
+  contentType: string | null;
+  localPath: string | null;
+  originalSizeBytes: number | null;
+  compressedSizeBytes: number | null;
+  width: number | null;
+  height: number | null;
+  sha256: string | null;
+}
+
+/** Hydrate the attachment metadata list for a page of messages. */
+export function attachMessageAttachments<T extends { id: string }>(
+  messages: T[]
+): (T & { attachments: AttachmentSummary[] })[] {
+  if (messages.length === 0) return [];
+  const ids = [...new Set(messages.map((m) => m.id))];
+  if (ids.length === 0) return messages.map((m) => ({ ...m, attachments: [] }));
+  let rows: (AttachmentSummary & { messageId: string })[] = [];
+  try {
+    rows = db
+      .select({
+        id: schema.attachments.id,
+        messageId: schema.attachments.messageId,
+        fileName: schema.attachments.fileName,
+        contentType: schema.attachments.contentType,
+        localPath: schema.attachments.localPath,
+        originalSizeBytes: schema.attachments.originalSizeBytes,
+        compressedSizeBytes: schema.attachments.compressedSizeBytes,
+        width: schema.attachments.width,
+        height: schema.attachments.height,
+        sha256: schema.attachments.sha256,
+      })
+      .from(schema.attachments)
+      .where(inArray(schema.attachments.messageId, ids))
+      .all();
+  } catch {
+    rows = [];
+  }
+  const byMessage = new Map<string, AttachmentSummary[]>();
+  for (const row of rows) {
+    const { messageId, ...rest } = row;
+    const list = byMessage.get(messageId) ?? [];
+    list.push(rest);
+    byMessage.set(messageId, list);
+  }
+  return messages.map((m) => ({ ...m, attachments: byMessage.get(m.id) ?? [] }));
 }
 
 /* ------------------------------------------------------------------ */

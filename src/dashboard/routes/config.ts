@@ -47,8 +47,8 @@ router.post('/logging/dm', async (req, res, next) => {
 router.post('/logging/retention', async (req, res, next) => {
   try {
     const { days } = req.body as { days?: number };
-    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1) {
-      res.status(400).json({ error: 'days must be a positive integer' });
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 0) {
+      res.status(400).json({ error: 'days must be a non-negative integer (0 disables purging)' });
       return;
     }
     await updateConfigRetention(days);

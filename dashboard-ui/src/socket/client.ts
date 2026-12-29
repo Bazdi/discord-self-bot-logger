@@ -2,9 +2,15 @@ import { io, Socket } from 'socket.io-client';
 
 export const socket: Socket = io('/', {
   auth: (cb) => {
-    const token = localStorage.getItem('dsbl_auth_token');
+    let token: string | null = null;
+    try {
+      token = localStorage.getItem('dsbl_auth_token');
+    } catch {
+      token = null;
+    }
     cb(token ? { token } : {});
   },
+  withCredentials: true,
   reconnection: true,
   reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,

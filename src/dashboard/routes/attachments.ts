@@ -32,6 +32,11 @@ router.get('/:id/preview', async (req, res, next) => {
         return;
       }
 
+      if (attachment.contentType) {
+        res.setHeader('Content-Type', attachment.contentType);
+      }
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Disposition', 'inline');
       res.sendFile(resolvedPath);
       return;
     }

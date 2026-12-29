@@ -17,7 +17,7 @@ import {
 } from 'drizzle-orm';
 import { db } from '../index.js';
 import * as schema from '../schema.js';
-import { likeContains, likeStartsWith, likeEndsWith, attachAuthors, paginateMessages } from './helpers.js';
+import { likeContains, likeStartsWith, likeEndsWith, attachAuthors, attachChannelNames, attachMessageAttachments, paginateMessages } from './helpers.js';
 import type { Pagination, SearchResult } from './types.js';
 import type { Filter, FilterClause } from '@/shared/filters.js';
 
@@ -316,7 +316,10 @@ export function searchMessages(
       .all();
 
     const { data, nextCursor } = paginateMessages(rows, limit);
-    return { data: attachAuthors(data), nextCursor };
+    return {
+      data: attachMessageAttachments(attachChannelNames(attachAuthors(data))) as any,
+      nextCursor,
+    };
   }
 
   const sanitizedQ = sanitizeFtsQuery(trimmed);
@@ -348,7 +351,10 @@ export function searchMessages(
         .all();
 
       const { data, nextCursor } = paginateMessages(rows, limit);
-      return { data: attachAuthors(data), nextCursor };
+      return {
+        data: attachMessageAttachments(attachChannelNames(attachAuthors(data))) as any,
+        nextCursor,
+      };
     }
   } catch {
     // FTS failed (e.g. query syntax error) — fall through to LIKE
@@ -370,7 +376,10 @@ export function searchMessages(
     .all();
 
   const { data, nextCursor } = paginateMessages(rows, limit);
-  return { data: attachAuthors(data), nextCursor };
+  return {
+    data: attachMessageAttachments(attachChannelNames(attachAuthors(data))) as any,
+    nextCursor,
+  };
 }
 
 /* ------------------------------------------------------------------ */

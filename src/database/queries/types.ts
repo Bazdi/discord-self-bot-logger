@@ -25,7 +25,19 @@ export interface MessageWithAuthor {
     id: string;
     username: string | null;
     avatarUrl?: string | null;
+    roleColor?: string | null;
   } | null;
+  attachments?: {
+    id: string;
+    fileName: string | null;
+    contentType: string | null;
+    localPath: string | null;
+    originalSizeBytes: number | null;
+    compressedSizeBytes: number | null;
+    width: number | null;
+    height: number | null;
+    sha256: string | null;
+  }[];
 }
 
 export interface PaginatedMessages {

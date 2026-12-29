@@ -1,82 +1,79 @@
 import { config, initConfig } from '@/config/loader.js';
 import { initDatabase, closeDatabase } from '@/database/index.js';
 import { startDashboardServer } from '@/dashboard/server.js';
-
-import { client, startBot } from '@/bot/client.js';
 import { startRetentionPurger } from '@/services/retentionPurger.js';
-import { startPresencePoller } from '@/services/presencePoller.js';
+import { startMaintenanceScheduler } from '@/services/maintenance.js';
+import { startBackupScheduler } from '@/services/backup.js';
+import { initAuth } from '@/services/auth.js';
+import { startBotManager, stopBotManager } from '@/bot/botManager.js';
 import { logger } from '@/utils/logger.js';
-import type { Server as HttpServer } from 'node:http';
 
 async function main(): Promise<void> {
-  logger.info("=== Discord Selfbot Logger starting ===");
+  logger.info('=== Discord Logger starting ===');
 
   initConfig();
   initDatabase();
-  const server = startDashboardServer(
-    config.dashboard.host,
-    config.dashboard.port,
-  ) as HttpServer;
+  initAuth();
+
+  // Dashboard starts BEFORE and independently of Discord login so the archive
+  // remains available even when the bot token/login is broken.
+  const server = startDashboardServer(config.dashboard.host, config.dashboard.port);
   startRetentionPurger();
-  logger.info("Logging in to Discord...");
+  const stopMaintenance = startMaintenanceScheduler();
+  const stopBackups = startBackupScheduler();
 
-  // Hydrate presence data immediately on first ready
-  let stopPresencePoller: (() => void) | undefined;
-  client.once("ready", async () => {
-    stopPresencePoller = startPresencePoller(client, { immediate: true });
-  });
-
-  await startBot();
+  // Bot connection runs in the background with automatic reconnects; failures
+  // never terminate the process or the dashboard.
+  const stopBot = startBotManager();
 
   logger.info(
-    "Startup complete. Dashboard: http://%s:%d",
+    'Startup complete. Dashboard: http://%s:%d (bot connecting in background, mode=%s)',
     config.dashboard.host,
     config.dashboard.port,
+    config.bot.mode
   );
 
-  // i. Graceful shutdown
   const shutdown = async (signal: string) => {
-    logger.info({ signal }, "Shutdown signal received, cleaning up...");
+    logger.info({ signal }, 'Shutdown signal received, cleaning up...');
 
     try {
-      client.destroy();
-      logger.info("Bot client destroyed");
+      stopBot();
+      stopBotManager();
+      logger.info('Bot manager stopped');
     } catch (err) {
-      logger.error({ err }, "Error destroying bot client");
+      logger.error({ err }, 'Error stopping bot manager');
+    }
+
+    try {
+      stopMaintenance();
+      stopBackups();
+    } catch (err) {
+      logger.error({ err }, 'Error stopping schedulers');
     }
 
     try {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      logger.info("Dashboard server closed");
+      logger.info('Dashboard server closed');
     } catch (err) {
-      logger.error({ err }, "Error closing dashboard server");
-    }
-
-    try {
-      if (stopPresencePoller) {
-        stopPresencePoller();
-        logger.info("Presence poller stopped");
-      }
-    } catch (err) {
-      logger.error({ err }, "Error stopping presence poller");
+      logger.error({ err }, 'Error closing dashboard server');
     }
 
     try {
       closeDatabase();
-      logger.info("Database connection closed");
+      logger.info('Database connection closed');
     } catch (err) {
-      logger.error({ err }, "Error closing database");
+      logger.error({ err }, 'Error closing database');
     }
 
-    logger.info("Goodbye");
+    logger.info('Goodbye');
     process.exit(0);
   };
 
-  process.once("SIGINT", () => shutdown("SIGINT"));
-  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 main().catch((err) => {
-  logger.error({ err }, "Fatal error during startup");
+  logger.error({ err }, 'Fatal error during startup');
   process.exit(1);
 });

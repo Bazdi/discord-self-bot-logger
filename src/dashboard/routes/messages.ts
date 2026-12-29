@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import z from 'zod';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { getMemberRoleColor } from '@/database/queries/helpers.js';
 import {
   getMessages,
   searchMessages,
@@ -94,6 +95,50 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+function parseDateBoundary(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  if (Number.isFinite(num)) {
+    return num > 1e12 ? num : num * 1000;
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+// Calendar day counts (must be declared before /:id so "calendar" is not treated as an id)
+router.get('/calendar', (req, res, next) => {
+  try {
+    const q = req.query as Record<string, string | undefined>;
+    const guildId = q.guildId ?? q.guild;
+    const channelId = q.channelId ?? q.channel;
+    const from = parseDateBoundary(q.dateFrom ?? q.from);
+    const to = parseDateBoundary(q.dateTo ?? q.to);
+    const now = Date.now();
+    const fromMs = from ?? now - 365 * 24 * 3600 * 1000;
+    const toMs = to ?? now;
+    const maxRangeMs = 370 * 24 * 3600 * 1000;
+    const clampedFrom = Math.max(fromMs, toMs - maxRangeMs);
+
+    const conditions = [sql`created_at >= ${Math.floor(clampedFrom / 1000)}`, sql`created_at <= ${Math.floor(toMs / 1000)}`];
+    if (guildId) conditions.push(sql`guild_id = ${guildId}`);
+    if (channelId) conditions.push(sql`channel_id = ${channelId}`);
+    const whereClause = sql.join(conditions, sql` AND `);
+    const rows = db.all(sql`
+      SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS day, COUNT(*) AS count
+      FROM messages
+      WHERE ${whereClause}
+      GROUP BY day
+      ORDER BY day ASC
+    `) as Array<{ day: string; count: number }>;
+    res.json({ data: rows.map((r) => ({ day: r.day, count: Number(r.count) })) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id', async (req, res, next) => {
   try {
     const message = db
@@ -119,7 +164,12 @@ router.get('/:id', async (req, res, next) => {
             .get()
         : null;
 
-    res.json({ ...message, author: author ?? null });
+    res.json({
+      ...message,
+      author: author
+        ? { ...author, roleColor: getMemberRoleColor(message.guildId, message.authorId) }
+        : null,
+    });
   } catch (err) {
     next(err);
   }

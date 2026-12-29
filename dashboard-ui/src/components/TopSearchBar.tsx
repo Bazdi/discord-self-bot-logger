@@ -43,14 +43,22 @@ export function TopSearchBar() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant="outline" size="sm" className="h-9 min-w-52 justify-start gap-2 font-normal text-muted-foreground md:min-w-80">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label="Search messages"
+          className="h-9 w-9 shrink-0 justify-center gap-2 px-0 font-normal text-muted-foreground sm:w-auto sm:min-w-48 sm:justify-start sm:px-3 md:min-w-80"
+        >
           <Search data-icon="inline-start" />
-          <span className="truncate">{placeholder}</span>
+          <span className="hidden truncate sm:inline">{placeholder}</span>
         </Button>
       </SheetTrigger>
       <SheetContent side="top" className="mx-auto flex w-full max-w-4xl flex-col gap-4 border-x border-b px-4 pb-6 pt-12 sm:px-6">
         <SheetHeader className="gap-1">
           <SheetTitle>Search messages</SheetTitle>
+          <SheetDescription className="sr-only">
+            Search indexed messages with Discord-like filters.
+          </SheetDescription>
         </SheetHeader>
 
         <div className="flex gap-2">
@@ -69,14 +77,18 @@ export function TopSearchBar() {
           />
           <Button onClick={submit} className="h-11 px-5">
             <Search data-icon="inline-start" />
-            Search
+            <span className="hidden sm:inline">Search</span>
           </Button>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {parsed.chips.length > 0 ? (
-            parsed.chips.map((chip) => (
-              <Badge key={chip} variant="secondary" className="rounded-md px-2 py-1 text-xs font-medium">
+            parsed.chips.map((chip, index) => (
+              <Badge
+                key={`${chip}-${index}`}
+                variant="secondary"
+                className="rounded-md px-2 py-1 text-xs font-medium"
+              >
                 {chip}
               </Badge>
             ))

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, CheckCheck, Loader2, Play, Plus, Square, X } from 'lucide-react';
-import apiClient from '../api/client';
+import apiClient, { getApiErrorMessage } from '../api/client';
 import { GuildPicker } from '../components/GuildPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -127,8 +127,8 @@ export default function Setup() {
     setSaveError(null);
     try {
       await apiClient.post('/config/guilds', { guildIds: Array.from(nextSelected) });
-    } catch (err: any) {
-      setSaveError(err?.response?.data?.error || 'Failed to save guild selection');
+    } catch (err) {
+      setSaveError(getApiErrorMessage(err, 'Failed to save guild selection'));
       throw err;
     }
   };
@@ -205,8 +205,8 @@ export default function Setup() {
       await apiClient.patch('/backfill/settings', { perRequest, delayMs });
       setSettingsSaved(true);
       setTimeout(() => setSettingsSaved(false), 2000);
-    } catch (err: any) {
-      setBackfillError(err?.response?.data?.error || 'Failed to save settings');
+    } catch (err) {
+      setBackfillError(getApiErrorMessage(err, 'Failed to save settings'));
     } finally {
       setSavingSettings(false);
     }
@@ -219,8 +219,8 @@ export default function Setup() {
       await apiClient.post('/backfill/start', { guildIds });
       const res = await apiClient.get<BackfillStatus>('/backfill/status');
       setBackfillStatus(res.data);
-    } catch (err: any) {
-      setBackfillError(err?.response?.data?.error || 'Failed to start backfill');
+    } catch (err) {
+      setBackfillError(getApiErrorMessage(err, 'Failed to start backfill'));
     }
   };
 
@@ -456,7 +456,7 @@ export default function Setup() {
           {/* ToS warning */}
           <div className="flex gap-2.5 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
             <AlertTriangle className="size-4 shrink-0 text-yellow-500 mt-0.5" />
-            <p className="text-xs text-yellow-200/80">
+            <p className="text-xs text-yellow-700 dark:text-yellow-200/80">
               Mass-fetching message history violates Discord's Terms of Service.
               Use only on servers you own or with explicit permission. Your account may be banned.
             </p>

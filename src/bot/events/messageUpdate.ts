@@ -10,6 +10,7 @@ import {
   enrichChannel,
   enrichGuild,
   ensureGuild,
+  syncMemberRoles,
 } from '../../services/enricher.js';
 
 async function onMessageUpdate(client: Client, oldMessage: Message | PartialMessage, newMessage: Message) {
@@ -55,6 +56,8 @@ async function onMessageUpdate(client: Client, oldMessage: Message | PartialMess
       } else {
         ensureGuild(guildId);
       }
+      const rolesSource = (newMessage.member as any)?.roles;
+      syncMemberRoles(guildId, authorId, rolesSource?.cache ?? rolesSource);
     }
     if (newMessage.channel && guildId) {
       const ch = newMessage.channel as any;

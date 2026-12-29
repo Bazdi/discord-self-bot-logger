@@ -103,9 +103,48 @@ export const attachments = sqliteTable('attachments', {
   compressedSizeBytes: integer('compressed_size_bytes'),
   width: integer('width'),
   height: integer('height'),
+  sha256: text('sha256'),
   createdAt: integer('created_at', { mode: 'timestamp' }),
 }, (table) => ({
   idxAttachmentsMessage: index('idx_attachments_message').on(table.messageId),
+  idxAttachmentsSha256: index('idx_attachments_sha256').on(table.sha256),
+}));
+
+export const memberRoles = sqliteTable('member_roles', {
+  guildId: text('guild_id').notNull(),
+  userId: text('user_id').notNull(),
+  roleId: text('role_id').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.guildId, table.userId, table.roleId] }),
+  idxMemberRolesUser: index('idx_member_roles_user').on(table.guildId, table.userId),
+}));
+
+export const appMeta = sqliteTable('app_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }),
+});
+
+export const authUsers = sqliteTable('auth_users', {
+  username: text('username').primaryKey(),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role').notNull().default('viewer'),
+  totpSecret: text('totp_secret'),
+  totpEnabled: integer('totp_enabled', { mode: 'boolean' }).notNull().default(false),
+  createdAt: integer('created_at', { mode: 'timestamp' }),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }),
+});
+
+export const authSessions = sqliteTable('auth_sessions', {
+  id: text('id').primaryKey(),
+  username: text('username').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+  userAgent: text('user_agent'),
+  ip: text('ip'),
+}, (table) => ({
+  idxAuthSessionsExpires: index('idx_auth_sessions_expires').on(table.expiresAt),
 }));
 
 export const memberEvents = sqliteTable('member_events', {
@@ -162,6 +201,7 @@ export const roles = sqliteTable('roles', {
   guildId: text('guild_id').notNull().references(() => guilds.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   color: integer('color'),
+  position: integer('position'),
   updatedAt: integer('updated_at', { mode: 'timestamp' }),
 });
 

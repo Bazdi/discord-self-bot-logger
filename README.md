@@ -25,16 +25,30 @@ A powerful Discord self-bot that logs messages, events, and server activity to a
 
 ### Web Dashboard
 - **Real-time updates** — Live message feed via WebSockets
-- **Full-text search** — Search across all logged messages with FTS5
+- **Discord-like chat view** — Avatars, role colors, attachments, and media previews
+- **Full-text search** — Search with filters for guild, channel, user, and date
 - **Guild browser** — Explore servers, channels, and user profiles
-- **Message viewer** — Threaded conversation view with attachments and reactions
-- **Analytics** — Activity charts and server statistics via Recharts
+- **Message viewer** — Conversation context, attachments, reactions, and highlighted edit diffs
+- **Calendar** — Jump directly to a day in a channel feed
+- **Analytics** — Hour/day/month charts, activity heatmap, top users/channels, words and emojis
 - **Export** — Export data for backup or analysis
-- **Responsive UI** — Built with shadcn/ui, Tailwind CSS, and React
+- **Responsive UI** — Mobile-friendly layout with dark mode toggle and login page
+
+### Reliability & Security
+- **Dashboard independent of Discord login** — The dashboard starts even when Discord is unavailable
+- **Automatic reconnect** — Exponential backoff with jitter, status tracking, and connection duration
+- **Missed-message catch-up** — Fetch messages that arrived while disconnected
+- **Telegram alerts** — Optional notifications for connection and backup failures
+- **Official bot mode** — Optional `discord.js` integration (`bot.mode: official` or `both`)
+- **Dashboard auth** — Cookie sessions, scrypt password hashes, optional htpasswd bootstrap, users/roles, and TOTP 2FA
+- **HTTPS** — Optional built-in TLS for the dashboard
 
 ### Data Management
 - **SQLite database** — Fast local storage with Drizzle ORM and WAL mode
-- **Data retention** — Automatic purging of records older than a configurable threshold
+- **Encrypted backups** — Scheduled restic backups to Jottacloud via rclone, with dashboard restore
+- **Attachment deduplication** — Content checksums prevent duplicate files; video/audio preview support
+- **Data retention** — Configurable automatic purging (0 disables)
+- **Database maintenance** — Scheduled `PRAGMA optimize`, WAL checkpoints, and weekly VACUUM
 - **Attachment compression** — Resize, reformat, and strip metadata from images
 - **Privacy-first** — DM logging is opt-in; granular guild filtering
 
@@ -138,6 +152,29 @@ database:
 ```
 
 > **Security Note:** Keep your `config.yaml` secure and never commit it. The bot requires a user token, which grants full account access.
+
+### Credentials & secrets
+
+Keep credentials outside `config.yaml` in `storage/secrets.json` (mode `0600`, ignored by git) or environment variables:
+
+```json
+{
+  "discordToken": "...",
+  "discordBotToken": "...",
+  "dashboardPassword": "...",
+  "dashboardSessionSecret": "...",
+  "telegramBotToken": "...",
+  "telegramChatId": "...",
+  "resticPassword": "...",
+  "rcloneConfig": "/root/.config/rclone/rclone.conf"
+}
+```
+
+Environment overrides include `DISCORD_LOGGER_TOKEN`, `DISCORD_LOGGER_BOT_TOKEN`, `DISCORD_LOGGER_DASHBOARD_PASSWORD`, `DISCORD_LOGGER_SESSION_SECRET`, `DISCORD_LOGGER_TELEGRAM_BOT_TOKEN`, `DISCORD_LOGGER_TELEGRAM_CHAT_ID`, `DISCORD_LOGGER_RESTIC_PASSWORD`, and `DISCORD_LOGGER_RCLONE_CONFIG`. A `token` in `config.yaml` still works for backwards compatibility but logs a deprecation warning. See `config.example.yaml` for all options.
+
+### Backups
+
+Enable `backup.enabled` in `config.yaml` and provide `resticPassword` (plus an rclone config with a `jotta:` remote). Backups create a consistent SQLite snapshot and upload the database and attachments to the configured restic repository. Existing backups can be inspected and restored from **Settings → Backups** in the dashboard.
 
 ---
 

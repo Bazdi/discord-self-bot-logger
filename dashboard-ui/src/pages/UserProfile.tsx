@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   MessageSquare,
@@ -9,7 +9,7 @@ import {
   Clock,
 } from 'lucide-react';
 import apiClient from '../api/client';
-import { MessageCard } from '../components/MessageCard';
+import { MessageList } from '../components/MessageList';
 import { formatDate, formatDateTime, type TimestampValue } from '../utils/datetime';
 
 interface UserProfileData {
@@ -120,7 +120,8 @@ export default function UserProfile() {
   }
 
   return (
-    <div className="p-6 space-y-6 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="mx-auto w-full max-w-5xl space-y-6">
       <div className="flex items-center gap-3">
         <button
           onClick={() => history.back()}
@@ -132,11 +133,11 @@ export default function UserProfile() {
       </div>
 
       {/* Profile Header */}
-      <div className="bg-card border border-border rounded-xl p-6 flex items-center gap-4">
+      <div className="flex items-center gap-4 rounded-xl border bg-card p-4 sm:p-6">
         {user.avatarUrl ? (
           <img src={user.avatarUrl} alt={user.username} className="w-16 h-16 rounded-full" />
         ) : (
-          <div className="w-16 h-16 rounded-full bg-discord-blurple flex items-center justify-center text-xl font-bold">
+          <div className="w-16 h-16 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xl font-bold">
             {user.username?.charAt(0).toUpperCase() ?? '?'}
           </div>
         )}
@@ -145,7 +146,7 @@ export default function UserProfile() {
             {user.username}
             {user.discriminator ? `#${user.discriminator}` : ''}
             {user.bot ? (
-              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-discord-blurple text-white">
+              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-primary text-primary-foreground">
                 BOT
               </span>
             ) : null}
@@ -161,10 +162,10 @@ export default function UserProfile() {
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <StatCard icon={MessageSquare} label="Messages" value={stats?.messageCount ?? 0} color="text-discord-green" />
-        <StatCard icon={Hash} label="Guilds" value={stats?.guildCount ?? 0} color="text-discord-blurple" />
-        <StatCard icon={Calendar} label="First Msg" value={formatDate(stats?.firstMessageAt)} color="text-discord-yellow" />
-        <StatCard icon={Activity} label="Last Msg" value={formatDate(stats?.lastMessageAt)} color="text-discord-fuchsia" />
+        <StatCard icon={MessageSquare} label="Messages" value={stats?.messageCount ?? 0} color="text-emerald-500" />
+        <StatCard icon={Hash} label="Guilds" value={stats?.guildCount ?? 0} color="text-primary" />
+        <StatCard icon={Calendar} label="First Msg" value={formatDate(stats?.firstMessageAt)} color="text-amber-500" />
+        <StatCard icon={Activity} label="Last Msg" value={formatDate(stats?.lastMessageAt)} color="text-fuchsia-500" />
       </div>
 
       {/* Tabs */}
@@ -175,7 +176,7 @@ export default function UserProfile() {
             onClick={() => setActiveTab(tab)}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
               activeTab === tab
-                ? 'border-discord-blurple text-discord-blurple'
+                ? 'border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
@@ -189,11 +190,7 @@ export default function UserProfile() {
           {messages.length === 0 ? (
             <div className="text-sm text-muted-foreground">No messages found.</div>
           ) : (
-            messages.map((msg) => (
-              <Link key={msg.id} to={`/messages/${msg.id}`} className="block">
-                <MessageCard message={msg} compact />
-              </Link>
-            ))
+            <MessageList messages={messages} detailLink />
           )}
         </div>
       )}
@@ -212,6 +209,7 @@ export default function UserProfile() {
           ) : sessions.length === 0 ? (
             <div className="p-6 text-sm text-muted-foreground">No presence sessions recorded.</div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-xs text-muted-foreground">
@@ -243,9 +241,11 @@ export default function UserProfile() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -262,7 +262,7 @@ function StatCard({
   color: string;
 }) {
   return (
-    <div className="bg-card border border-border rounded-xl p-4 flex items-center gap-3">
+    <div className="flex items-center gap-3 rounded-xl border bg-card p-4">
       <Icon className={`w-5 h-5 ${color}`} />
       <div>
         <div className="text-lg font-bold">{value}</div>

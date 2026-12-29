@@ -1,5 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
+import { AuthProvider, useAuth } from './auth/AuthContext';
+import { StatusProvider } from './status/context';
 import { SocketProvider } from './socket/context';
 import { Layout } from './components/Layout';
 import Overview from './pages/Overview';
@@ -14,6 +17,7 @@ import Activity from './pages/Activity';
 import Stats from './pages/Stats';
 import Settings from './pages/Settings';
 import Guilds from './pages/Guilds';
+import Login from './pages/Login';
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
@@ -51,30 +55,72 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
   }
 }
 
+function hasStoredBearerToken(): boolean {
+  try {
+    return Boolean(localStorage.getItem('dsbl_auth_token'));
+  } catch {
+    return false;
+  }
+}
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { status, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          Loading dashboard...
+        </div>
+      </div>
+    );
+  }
+
+  if (status.authEnabled && !status.authenticated && !hasStoredBearerToken()) {
+    const redirect = `${location.pathname}${location.search}`;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(redirect)}`} replace />;
+  }
+
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <AppErrorBoundary>
-      <SocketProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route path="/" element={<Overview />} />
-              <Route path="/setup" element={<Setup />} />
-              <Route path="/guilds" element={<Guilds />} />
-              <Route path="/guilds/:id" element={<GuildView />} />
-              <Route path="/guilds/:id/channels/:channelId" element={<ChannelFeed />} />
-              <Route path="/search" element={<Search />} />
-              <Route path="/messages/:id" element={<MessageDetail />} />
-              <Route path="/users" element={<Users />} />
-              <Route path="/users/:id" element={<UserProfile />} />
-              <Route path="/activity" element={<Activity />} />
-              <Route path="/stats" element={<Stats />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
-      </SocketProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <SocketProvider>
+            <StatusProvider>
+              <Routes>
+                <Route path="/login" element={<Login />} />
+                <Route
+                  element={
+                    <RequireAuth>
+                      <Layout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route path="/" element={<Overview />} />
+                  <Route path="/setup" element={<Setup />} />
+                  <Route path="/guilds" element={<Guilds />} />
+                  <Route path="/guilds/:id" element={<GuildView />} />
+                  <Route path="/guilds/:id/channels/:channelId" element={<ChannelFeed />} />
+                  <Route path="/search" element={<Search />} />
+                  <Route path="/messages/:id" element={<MessageDetail />} />
+                  <Route path="/users" element={<Users />} />
+                  <Route path="/users/:id" element={<UserProfile />} />
+                  <Route path="/activity" element={<Activity />} />
+                  <Route path="/stats" element={<Stats />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </StatusProvider>
+          </SocketProvider>
+        </AuthProvider>
+      </BrowserRouter>
     </AppErrorBoundary>
   );
 }
