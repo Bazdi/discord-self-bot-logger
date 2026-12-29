@@ -182,7 +182,10 @@ async function runClientLoop(kind: BotKind): Promise<void> {
           handled = true;
           reject(new Error(reason));
         };
-        c.once('shardDisconnect', (_event: unknown, id: number) => onDisconnect(`Shard ${id} disconnected`));
+        c.once('shardDisconnect', (event: { code?: number; reason?: string } | undefined, id: number) => {
+          const detail = event ? ` (code ${event.code ?? '?'}${event.reason ? `: ${event.reason}` : ''})` : '';
+          onDisconnect(`Shard ${id} disconnected${detail}`);
+        });
         c.once('invalidated', () => onDisconnect('Session invalidated'));
         c.once('disconnect', () => onDisconnect('Disconnected'));
         disconnectResolve = () => onDisconnect('Disconnected by manager');
