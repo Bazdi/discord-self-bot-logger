@@ -224,7 +224,9 @@ async function attemptDownload(
   const response = await httpGetStream(url, {
     timeout: 60000,
     maxRedirects: 5,
-    headers: { Accept: attachment.contentType ?? '*/*' },
+    // Some content types (e.g. application/x-msdos-program) make the Discord CDN
+    // reject the request with 415 when echoed back as Accept; always accept anything.
+    headers: { Accept: '*/*' },
   });
 
   let received = 0;
