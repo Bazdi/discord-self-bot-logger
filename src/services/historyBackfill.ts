@@ -152,6 +152,16 @@ export async function startBackfill(client: Client, guildIds?: string[]): Promis
       _guildProgress.push(guildEntry);
 
       const guildStart = Date.now();
+      // Some selfbot forks/events do not populate the guild channel cache reliably;
+      // fetch the channel list via REST so backfill always sees text channels.
+      try {
+        if (!guild.channels.cache.size) {
+          await guild.channels.fetch();
+          logger.info({ guildId, channelCount: guild.channels.cache.size }, '[backfill] Fetched channels via REST');
+        }
+      } catch (err) {
+        logger.warn({ guildId, err }, '[backfill] Failed to fetch guild channels');
+      }
       const textChannels = guild.channels.cache.filter((ch: any) => isBackfillable(ch));
 
       logger.info(

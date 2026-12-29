@@ -49,6 +49,13 @@ export async function runCatchUp(client: any): Promise<CatchUpResult> {
   for (const guildId of guildIds) {
     const guild = client.guilds?.cache?.get(guildId) as any;
     if (!guild) continue;
+    if (!guild.channels?.cache?.size) {
+      try {
+        await guild.channels?.fetch?.();
+      } catch (err) {
+        logger.warn({ guildId, err }, '[catchup] Failed to fetch guild channels');
+      }
+    }
     const channels = guild.channels?.cache;
     if (!channels) continue;
 
